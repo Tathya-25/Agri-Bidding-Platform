@@ -8,24 +8,33 @@ service cloud.firestore {
       return request.auth != null;
     }
     
-    // Get user profile data
+    // Safely retrieve user role without crashing if user profile does not exist yet
     function getUserRole() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : null;
     }
 
-    // users collection
+    // users collection: Users can read and write their own profile
     match /users/{userId} {
       allow read, write: if isAuthenticated() && request.auth.uid == userId;
     }
 
     // work_orders collection
     match /work_orders/{orderId} {
-      // Anyone authenticated can read open work orders.
-      // Or they can read if it's their own work order.
-      allow read: if isAuthenticated() && (resource.data.status == 'open' || resource.data.customerId == request.auth.uid || getUserRole() == 'Bidder');
+      // Open work orders are readable by anyone (or authenticated users/bidders/owners)
+      allow read: if resource.data.status == 'open' || (
+        isAuthenticated() && (
+          resource.data.customerId == request.auth.uid ||
+          getUserRole() == 'Bidder'
+        )
+      );
       
       // Only Customers can create work orders
-      allow create: if isAuthenticated() && getUserRole() == 'Customer' && request.resource.data.customerId == request.auth.uid;
+      allow create: if isAuthenticated() && (
+        getUserRole() == 'Customer' ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      ) && request.resource.data.customerId == request.auth.uid;
       
       // Only the Customer who owns the order can update it (e.g. status)
       allow update: if isAuthenticated() && resource.data.customerId == request.auth.uid;
@@ -39,14 +48,23 @@ service cloud.firestore {
       // Customers can read bids for their own work orders.
       allow read: if isAuthenticated() && (
         resource.data.bidderId == request.auth.uid || 
-        get(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)).data.customerId == request.auth.uid
+        (
+          exists(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)) &&
+          get(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)).data.customerId == request.auth.uid
+        )
       );
       
       // Bidders can create bids
-      allow create: if isAuthenticated() && getUserRole() == 'Bidder' && request.resource.data.bidderId == request.auth.uid;
+      allow create: if isAuthenticated() && (
+        getUserRole() == 'Bidder' ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      ) && request.resource.data.bidderId == request.auth.uid;
       
       // Only Customers can update bid status (to accepted/rejected)
-      allow update: if isAuthenticated() && get(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)).data.customerId == request.auth.uid;
+      allow update: if isAuthenticated() && (
+        exists(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)) &&
+        get(/databases/$(database)/documents/work_orders/$(resource.data.workOrderId)).data.customerId == request.auth.uid
+      );
       
       allow delete: if false;
     }

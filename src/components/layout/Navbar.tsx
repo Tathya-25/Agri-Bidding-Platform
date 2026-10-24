@@ -2,15 +2,14 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Sprout, LogOut, TestTube } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { auth } from '../../config/firebase';
 import { Button } from '../ui/Button';
 
 export const Navbar = () => {
-  const { user, profile, effectiveRole, toggleDevModeRole, devMode } = useAuth();
+  const { user, profile, effectiveRole, toggleDevModeRole, devMode, signOut } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
-    await auth.signOut();
+    await signOut();
     navigate('/login');
   };
 

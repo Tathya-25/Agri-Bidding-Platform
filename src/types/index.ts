@@ -4,6 +4,8 @@ export interface UserProfile {
   uid: string;
   email: string;
   role: Role;
+  displayName?: string;
+  farmOrBusinessName?: string;
   createdAt: number;
 }
 

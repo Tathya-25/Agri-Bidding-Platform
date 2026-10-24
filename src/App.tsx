@@ -46,6 +46,7 @@ const AppContent = () => {
       <main>
         <Routes>
           <Route path="/login" element={<AuthPage />} />
+          <Route path="/signup" element={<AuthPage />} />
           <Route path="/role-selection" element={
             <ProtectedRoute>
               <RoleSelectionPage />
