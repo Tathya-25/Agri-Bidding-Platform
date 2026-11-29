@@ -448,10 +448,33 @@ export const subscribeToWorkOrderBids = (
   );
 };
 
+// Thrown when an accept is no longer valid (order not open, bid not pending).
+// Always surfaced to the caller; never swallowed by the localStorage fallback.
+export class AcceptBidError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AcceptBidError';
+  }
+}
+
+const ORDER_NOT_OPEN_MESSAGE = 'This order is no longer open.';
+const BID_NOT_ACCEPTABLE_MESSAGE = 'This bid can no longer be accepted.';
+
 export const acceptBidTransaction = async (workOrderId: string, winningBidId: string): Promise<void> => {
   // Demo mode or unauthenticated transactional update
   if (workOrderId.startsWith('demo-') || workOrderId.startsWith('mock-') || !auth.currentUser) {
+    // Same guard as the Firestore path: check everything before writing anything.
+    const orders = getStoredOrders();
+    const order = orders.find((o) => o.id === workOrderId);
+    if (!order || order.status !== 'open') {
+      throw new AcceptBidError(ORDER_NOT_OPEN_MESSAGE);
+    }
     const bids = getStoredBids();
+    const winningBid = bids.find((b) => b.id === winningBidId);
+    if (!winningBid || winningBid.workOrderId !== workOrderId || winningBid.status !== 'pending') {
+      throw new AcceptBidError(BID_NOT_ACCEPTABLE_MESSAGE);
+    }
+
     const updatedBids = bids.map((b) => {
       if (b.workOrderId === workOrderId) {
         return {
@@ -463,7 +486,6 @@ export const acceptBidTransaction = async (workOrderId: string, winningBidId: st
     });
     setStoredBids(updatedBids);
 
-    const orders = getStoredOrders();
     const updatedOrders = orders.map((o) => {
       if (o.id === workOrderId) {
         return {
@@ -480,34 +502,49 @@ export const acceptBidTransaction = async (workOrderId: string, winningBidId: st
 
   try {
     await runTransaction(db, async (transaction) => {
+      // Client transactions can't run queries, so the bid list comes from a
+      // normal (non-transactional) query. It re-runs on every retry.
+      // Known gap: a bid created after this query is not seen and stays 'pending'.
       const bidsRef = collection(db, 'bids');
       const q = query(bidsRef, where('workOrderId', '==', workOrderId));
       const querySnapshot = await getDocs(q);
 
+      // --- Reads (all reads must happen before any write) ---
       const workOrderRef = doc(db, 'work_orders', workOrderId);
       const workOrderSnap = await transaction.get(workOrderRef);
-
-      if (!workOrderSnap.exists()) {
-        throw new Error("Work order does not exist.");
+      if (!workOrderSnap.exists() || workOrderSnap.data().status !== 'open') {
+        throw new AcceptBidError(ORDER_NOT_OPEN_MESSAGE);
       }
 
-      // Process all bids
-      querySnapshot.docs.forEach((bidDoc) => {
-        const bidRef = doc(db, 'bids', bidDoc.id);
-        if (bidDoc.id === winningBidId) {
-          transaction.update(bidRef, { status: 'accepted' });
-        } else {
-          transaction.update(bidRef, { status: 'rejected' });
-        }
-      });
+      const winningBidRef = doc(db, 'bids', winningBidId);
+      const winningBidSnap = await transaction.get(winningBidRef);
+      const winningBid = winningBidSnap.data();
+      if (!winningBidSnap.exists() || winningBid?.workOrderId !== workOrderId || winningBid?.status !== 'pending') {
+        throw new AcceptBidError(BID_NOT_ACCEPTABLE_MESSAGE);
+      }
 
-      // Update work order to assigned
+      // Read every other bid through the transaction so that a concurrent
+      // change to any of them makes Firestore retry instead of overwriting it.
+      const otherBidRefs = querySnapshot.docs
+        .filter((bidDoc) => bidDoc.id !== winningBidId)
+        .map((bidDoc) => bidDoc.ref);
+      await Promise.all(otherBidRefs.map((ref) => transaction.get(ref)));
+
+      // --- Writes ---
+      transaction.update(winningBidRef, { status: 'accepted' });
+      otherBidRefs.forEach((ref) => {
+        transaction.update(ref, { status: 'rejected' });
+      });
       transaction.update(workOrderRef, {
         status: 'assigned',
         assignedBidId: winningBidId,
       });
     });
   } catch (error) {
+    // A failed guard is a real answer, not a connectivity problem: surface it.
+    if (error instanceof AcceptBidError) {
+      throw error;
+    }
     console.warn("Firestore transaction failed, applying local state transition:", error);
     // Apply local state transition as safe fallback
     const bids = getStoredBids();
