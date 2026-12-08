@@ -17,6 +17,12 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Dev only: forward API and uploaded-media requests to the Express server
+      // (`npm run dev:server`), so the browser sees a single origin and cookies just work.
+      proxy: {
+        '/api': `http://localhost:${process.env.PORT || 8080}`,
+        '/media': `http://localhost:${process.env.PORT || 8080}`,
+      },
     },
   };
 });

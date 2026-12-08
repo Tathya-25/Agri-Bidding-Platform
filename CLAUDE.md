@@ -10,41 +10,56 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Plan Before Coding:** Before editing more than 2 files, explain your plan, affected files, and trade-offs. Wait for my approval.
 - **Server as Source of Truth:** Never rely solely on client-side role toggles, `localStorage`, or unvalidated frontend state for final features.
 - **Keep This File Updated:** Whenever we change the stack, database, or commands during our migration, update the sections below so they stay accurate.
+- **Zero native builds:** Nothing may need `node-gyp`/C++ compilation on install (laptop portability). Prefer built-in Node modules and pure-JS packages.
+
+## The Plan
+
+`docs/ARCHITECTURE_AND_PLAN.md` is the approved source of truth (approved 2026-12-09). It holds the audit, architecture, data model and state machines, API contract, and the 6-slice build plan. Work slice by slice. Each slice ends with `npm run lint`, `npm run build`, `npm test` and manual checks, then stops for user verification and commit.
+
+**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ⏳ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · Slice 2 (orders, images, bids, expiry) · Slice 3 (accept, contracts, notifications) · Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
 
 ## Commands
 
 ```bash
-npm install
-npm run dev      # Vite dev server on http://localhost:3000 (binds 0.0.0.0)
-npm run lint     # tsc --noEmit — the only static check; there is no ESLint
-npm run build    # production build into dist/
+npm install          # Node >= 22.13 (dev machine: Node 24). npm 11 skips install scripts; that is fine.
+npm run dev          # API (tsx watch, :8080) + Vite (:3000, proxies /api and /media to :8080)
+npm run build        # Vite production build into dist/
+npm start            # Production: Express on HOST:PORT (default 0.0.0.0:8080) serves /api + dist/ (SPA fallback)
+npm test             # node:test via `tsx --test "server/**/*.test.ts"`
+npm run lint         # tsc --noEmit over src/, server/, shared/, vite.config.ts (no ESLint)
+npm run backup       # VACUUM INTO data/backups/agribids-<ts>.db (safe while running)
 ```
 
-There is currently no test framework or test suite. Verify changes with `npm run lint` and by running the app (and add targeted backend tests once the local server is built).
+The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`, `DATA_DIR` (default `./data`, gitignored, holds `agribids.db`, `uploads/`, `backups/`), `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DEMO_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`. It is validated with zod in `server/config.ts`.
 
-## Current Prototype Architecture (Google AI Studio Baseline)
+## Target Architecture (being built)
 
-> Note: This describes the starting prototype before our 5-day refactor. Do not blindly preserve Firebase or localStorage fallbacks once we approve the new self-hosted architecture.
+- **Server:** Express 4 run directly by `tsx` (no server compile step). `server/app.ts` (`createApp()`, used by tests) and `server/index.ts` (boot: open DB, migrate, listen, graceful shutdown). All API routes live under `/api`.
+  - Failures are thrown as `ApiError(status, code, message)` (`server/middleware/errors.ts`). The client receives `{ error: { code, message } }`.
+  - Unknown `/api/*` routes return a JSON 404. They are never sent the SPA fallback.
+- **Database:** SQLite through **built-in `node:sqlite` (`DatabaseSync`)**. It was chosen in Slice 0 because it needs no native build, and WAL, CHECK, IMMEDIATE transactions and `VACUUM INTO` were all verified on Node 24. `better-sqlite3` is intentionally not used.
+  - `server/db/connection.ts`: `initDb` / `getDb` / `closeDb` / `openDatabase`. Use `runInImmediateTransaction(db, fn)` for every multi-step write. It is `BEGIN IMMEDIATE`, rolls back on throw, and rejects nesting.
+  - Migrations are `server/db/migrations/NNN_*.sql`, applied at boot and tracked with `PRAGMA user_version`. Never edit an applied migration; add a new file.
+  - `001_init.sql` already holds the full MVP schema. The schema itself enforces one bid per bidder per order and one accepted bid per order.
+- **Shared types:** `shared/types.ts`, imported by the server via a relative path and by the client as `@/shared/types`. Its status unions must match the SQL CHECK constraints.
+- **Roles:** Each account has a fixed role, `producer` (farmer, formerly "Customer") or `bidder`. *Contractor* is derived per contract (`contracts.contractor_id`) and is never stored as a role. Every permission check happens on the server.
+- **Still to come (see plan):** cookie sessions + bcryptjs auth, multer uploads to `DATA_DIR/uploads`, server-side Gemini with a deterministic fallback, polling-based notifications.
 
-A client-only React 19 + Vite + Tailwind v4 SPA currently backed by Firebase (Auth + Firestore). It has no active server of its own yet: `express`/`tsx` are in `package.json` but unused, and Gemini is called from the browser (`src/services/ai.ts`). Leave the `DISABLE_HMR` handling in `vite.config.ts` alone. The `@` alias points to the repo root, not `src/`.
+## Legacy Prototype (still present until Slice 1/4 removes it)
 
-**Setup notes (current baseline):**
-- The build and type-check currently need `firebase-applet-config.json` at the repo root (gitignored) because `src/config/firebase.ts` imports it directly. Create it from `firebase-applet-config.example.json` if missing.
-- `VITE_GEMINI_API_KEY` in `.env.local` turns on the optional AI insight. Other variables in `.env.example` are not read by the code.
+> Don't extend any of this. It is being replaced. Don't add new features on top of Firebase or localStorage.
 
-**Domain.** Customers (farmers) post `work_orders`. Bidders place sealed `bids` in ₹. A customer accepts one bid via `acceptBidTransaction`. Currently it is a Firestore `runTransaction` that sets the winning bid to `accepted`, the others to `rejected`, and the order to `assigned`. It only succeeds while the order is `open` and the bid `pending`, and it throws `AcceptBidError`, which must reach the UI and not be swallowed by fallbacks. Types are in `src/types/index.ts`.
-
-**Current data access (`src/services/api.ts`).** Pages never touch Firestore directly. Each function currently has two backends:
-- **Firestore:** `addDoc`, `onSnapshot` listeners, transactions.
-- **localStorage "demo store":** keys `agribids_demo_work_orders` / `agribids_demo_bids`, seeded with `mock-*` sample orders and bids. Changes go out via a `agribids_store_change` window event, which only updates the current tab.
-
-Currently, a call routes to `localStorage` when there is no `auth.currentUser`, or when IDs start with `demo-` or `mock-`. Most Firestore failures (including missing composite indexes on listeners) **silently fall back to localStorage**, so a broken query can look like it works.
-
-**Current auth and roles (`src/context/AuthContext.tsx`).** Exposes `user`, `profile` (from `users/{uid}`), and `effectiveRole = devModeRole || profile.role`. `signInDemo` creates a mock user (`demo-customer-001` / `demo-bidder-001`) without Firebase. The navbar "Demo / Dev Mode" toggle changes `devModeRole`, which changes only the client-side view, not backend permissions. `ProtectedRoute` in `src/App.tsx` sends users with no profile to `/role-selection` and routes to `/customer-dashboard` or `/marketplace` based on `effectiveRole`.
-
-**Current security rules (`firestore.rules`).** Bids are sealed: a bid is readable only by its bidder and by the owner of the work order. Rules check who writes but do not validate field values or status transitions.
+- The frontend is still the AI Studio client-only React 19 + Vite + Tailwind v4 SPA on Firebase Auth + Firestore. The build and type-check still need the gitignored `firebase-applet-config.json` (copy it from `firebase-applet-config.example.json`).
+- `src/services/api.ts` has two backends per call (Firestore, and a localStorage "demo store" seeded with `mock-*` data). It **silently falls back to localStorage** on most Firestore errors.
+- `src/context/AuthContext.tsx` exposes `effectiveRole = devModeRole || profile.role`, and the Navbar "Demo / Dev Mode" toggle changes client-side views only.
+- `src/services/ai.ts` calls Gemini from the browser with `VITE_GEMINI_API_KEY`, which makes the key public.
+- `firestore.rules` doesn't validate values or transitions.
+- Leave the `DISABLE_HMR` handling in `vite.config.ts` alone. The `@` alias points to the repo root, not `src/`.
 
 ## Conventions
 
 - UI primitives live in `src/components/ui/` (Button, Input, Modal). Combine class names with `cn()` from `src/utils/cn.ts` (clsx + tailwind-merge).
 - Use `react-hot-toast` for user feedback and `lucide-react` for icons.
+- Server code imports with explicit `.ts` extensions (ESM + tsx).
+- Money is stored as INTEGER rupees, times as INTEGER epoch ms, and IDs as TEXT UUIDs.
+- State transitions are guarded `UPDATE ... WHERE status = ?` statements inside `runInImmediateTransaction`. If `changes !== 1`, the route returns a 409 `ApiError`, which must reach the UI toast.
