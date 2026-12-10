@@ -1,7 +1,8 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Sprout, LogOut, HardHat } from 'lucide-react';
+import { Bell, Sprout, LogOut, HardHat } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { homePathFor, useAuth } from '../../context/AuthContext';
+import { useNotifications } from '../../context/NotificationsContext';
 import { errorMessage } from '../../services/api';
 import { cn } from '../../utils/cn';
 import { Button } from '../ui/Button';
@@ -37,6 +38,29 @@ const NavLinks = ({ role, className }: { role: UserRole; className: string }) =>
     ))}
   </div>
 );
+
+const NotificationBell = () => {
+  const { unreadCount } = useNotifications();
+  return (
+    <NavLink
+      to="/notifications"
+      aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+      className={({ isActive }) =>
+        cn(
+          'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500',
+          isActive ? 'bg-emerald-50 text-emerald-700' : 'text-neutral-600 hover:bg-neutral-100',
+        )
+      }
+    >
+      <Bell className="h-5 w-5" />
+      {unreadCount > 0 && (
+        <span className="absolute -right-0.5 -top-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white">
+          {unreadCount > 99 ? '99+' : unreadCount}
+        </span>
+      )}
+    </NavLink>
+  );
+};
 
 export const Navbar = () => {
   const { user, activeContractCount, logout } = useAuth();
@@ -82,15 +106,20 @@ export const Navbar = () => {
                 {user.role === 'producer' ? 'Producer' : 'Bidder'}
               </span>
               {activeContractCount > 0 && (
-                <span
-                  className="hidden sm:inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-900"
+                <Link
+                  to="/my-bids?tab=approved"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-200"
                   title="You are the Contractor on these accepted jobs"
+                  aria-label={`Contractor, ${activeContractCount} active`}
                 >
                   <HardHat className="h-3.5 w-3.5" />
-                  Contractor · {activeContractCount} active
-                </span>
+                  <span className="hidden sm:inline">Contractor ·</span> {activeContractCount}
+                  <span className="hidden sm:inline">active</span>
+                </Link>
               )}
             </div>
+
+            <NotificationBell />
 
             <Button variant="ghost" size="sm" onClick={handleLogout} aria-label="Logout" className="text-neutral-500 hover:text-red-600">
               <LogOut className="h-4 w-4 sm:mr-2" />

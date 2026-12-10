@@ -5,7 +5,7 @@ import path from 'node:path';
 import { getDb } from '../db/connection.ts';
 import type { MyOrdersResponse, WorkOrderForBidder } from '../../shared/types.ts';
 import {
-  acceptBidDirectly,
+  acceptBid,
   assertError,
   Client,
   countRows,
@@ -139,7 +139,7 @@ test('a producer\'s own list is split into open and archived, with counts', asyn
   const cancelled = await postOrder(p);
   const assigned = await postOrder(p);
   await p.request('POST', `/api/work-orders/${cancelled.id}/cancel`);
-  acceptBidDirectly(assigned.id, await postBid(bidder, assigned.id, 5000));
+  await acceptBid(p, assigned.id, await postBid(bidder, assigned.id, 5000));
 
   const get = async (tab: string) => (await (await p.request('GET', `/api/work-orders/mine?tab=${tab}`)).json()) as MyOrdersResponse;
   const openTab = await get('open');
@@ -165,7 +165,7 @@ test('order detail: owner, any bidder while open, afterwards only bidders who bi
   assert.equal(asOutsider.myBid, null);
   await assertError(await get(otherProducer), 403, 'FORBIDDEN');
 
-  acceptBidDirectly(order.id, bidId);
+  await acceptBid(producer, order.id, bidId);
   assert.equal((await get(producer)).status, 200);
   assert.equal((await get(bidder)).status, 200);
   await assertError(await get(outsider), 403, 'FORBIDDEN');

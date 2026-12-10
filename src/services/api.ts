@@ -3,8 +3,12 @@
 // (show `err.message` in a toast).
 
 import type {
+  AcceptBidRequest,
   ApiErrorBody,
   BidForOwner,
+  ContractsResponse,
+  ContractSummary,
+  ContractTab,
   DemoAccount,
   LegalPolicy,
   LoginRequest,
@@ -13,10 +17,12 @@ import type {
   MyBidsTab,
   MyBidSummary,
   MyOrdersResponse,
+  NotificationsResponse,
   PlaceBidRequest,
   PolicyKey,
   ProducerOrderTab,
   RegisterRequest,
+  UnreadCountResponse,
   WorkOrderDetail,
   WorkOrderForBidder,
   WorkOrderForOwner,
@@ -115,9 +121,25 @@ export const workOrdersApi = {
   bids: (id: string) => request<{ bids: BidForOwner[] }>('GET', `/work-orders/${encodeURIComponent(id)}/bids`),
   placeBid: (id: string, body: PlaceBidRequest) =>
     request<{ bid: MyBidSummary }>('POST', `/work-orders/${encodeURIComponent(id)}/bids`, body),
+  /** Its owner only. Creates the contract. */
+  accept: (id: string, body: AcceptBidRequest) =>
+    request<{ contract: ContractSummary }>('POST', `/work-orders/${encodeURIComponent(id)}/accept`, body),
 };
 
 export const bidsApi = {
   /** The bidder's own bids. */
   mine: (tab: MyBidsTab) => request<MyBidsResponse>('GET', `/bids/mine?tab=${tab}`),
+};
+
+export const contractsApi = {
+  /** The user's contracts, as Producer or as Contractor. */
+  list: (tab: ContractTab) => request<ContractsResponse>('GET', `/contracts?tab=${tab}`),
+};
+
+/** The user's own notifications. */
+export const notificationsApi = {
+  list: () => request<NotificationsResponse>('GET', '/notifications'),
+  unreadCount: () => request<UnreadCountResponse>('GET', '/notifications/unread-count'),
+  markRead: (id: string) => request<UnreadCountResponse>('POST', `/notifications/${encodeURIComponent(id)}/read`),
+  markAllRead: () => request<UnreadCountResponse>('POST', '/notifications/read-all'),
 };

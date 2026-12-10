@@ -1,11 +1,12 @@
-import { useCallback, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Lock, XCircle } from 'lucide-react';
+import { ArrowLeft, HardHat, Lock, XCircle } from 'lucide-react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import toast from 'react-hot-toast';
 import { usePolling } from '../hooks/usePolling';
 import { errorMessage, workOrdersApi } from '../services/api';
-import { Deadline } from '../components/orders/Deadline';
+import { AcceptBidModal } from '../components/orders/AcceptBidModal';
+import { Deadline, useNow } from '../components/orders/Deadline';
 import { OrderFacts } from '../components/orders/OrderFacts';
 import { OrderImage } from '../components/orders/OrderImage';
 import { ReputationBadge } from '../components/orders/ReputationBadge';
@@ -13,8 +14,9 @@ import { StatusBadge } from '../components/orders/StatusBadge';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { EmptyState, ErrorBanner, Loading } from '../components/ui/States';
+import { cn } from '../utils/cn';
 import { formatDateTime, formatInr } from '../utils/format';
-import type { BidForOwner } from '@/shared/types';
+import type { BidForOwner, WorkOrderForOwner } from '@/shared/types';
 
 export const ProducerOrderDetail = () => {
   const { id = '' } = useParams();
@@ -23,6 +25,14 @@ export const ProducerOrderDetail = () => {
     return { order, bids };
   }, [id]);
   const { data, error, refresh } = usePolling(load);
+  const [accepting, setAccepting] = useState<{ order: WorkOrderForOwner; bid: BidForOwner; otherBids: number } | null>(null);
+  const closeModal = useCallback(() => setAccepting(null), []);
+  const now = useNow();
+
+  const order = data?.order.viewer === 'owner' ? data.order : null;
+  const canAccept = order?.status === 'open' && now < order.biddingClosesAt;
+  const pendingBids = data?.bids.filter((b) => b.status === 'pending').length ?? 0;
+  const acceptedBid = data?.bids.find((b) => b.status === 'accepted');
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6 lg:p-8">
@@ -59,6 +69,7 @@ export const ProducerOrderDetail = () => {
             <p className="mb-4 flex items-center gap-1.5 text-sm text-neutral-500">
               <Lock className="h-3.5 w-3.5" /> Only you can see these. Bidders never see each other's.
             </p>
+            {order && acceptedBid && <AcceptedBanner order={order} bid={acceptedBid} />}
             {data.bids.length === 0 ? (
               <EmptyState title={data.order.status === 'open' ? 'No bids yet' : 'No bids were placed'}>
                 {data.order.status === 'open' && 'New bids appear here automatically.'}
@@ -66,24 +77,52 @@ export const ProducerOrderDetail = () => {
             ) : (
               <div className="space-y-3">
                 {data.bids.map((bid, i) => (
-                  <BidCard key={bid.id} bid={bid} isLowest={i === 0 && data.bids.length > 1} />
+                  <BidCard
+                    key={bid.id}
+                    bid={bid}
+                    isLowest={i === 0 && data.bids.length > 1}
+                    onAccept={
+                      order && canAccept && bid.status === 'pending'
+                        ? () => setAccepting({ order, bid, otherBids: pendingBids - 1 })
+                        : undefined
+                    }
+                  />
                 ))}
-                {data.order.status === 'open' && (
-                  <p className="pt-1 text-center text-xs text-neutral-500">
-                    Accepting a bid and AI-assisted ranking are coming in the next updates.
-                  </p>
-                )}
               </div>
             )}
           </section>
         </div>
       )}
+      {accepting && <AcceptBidModal key={accepting.bid.id} {...accepting} onClose={closeModal} onChanged={refresh} />}
     </div>
   );
 };
 
-const BidCard = ({ bid, isLowest }: { bid: BidForOwner; isLowest: boolean }) => (
-  <article className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+const AcceptedBanner = ({ order, bid }: { order: WorkOrderForOwner; bid: BidForOwner }) => (
+  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-5 py-4 text-sky-900">
+    <p className="flex items-center gap-2 text-sm">
+      <HardHat className="h-5 w-5 shrink-0" />
+      <span>
+        <span className="font-bold">{bid.bidder.displayName}</span> is the Contractor, for {formatInr(bid.amountInr)}.
+      </span>
+    </p>
+    {order.status === 'assigned' && (
+      <Link to="/producer?tab=contracts" className="text-sm font-semibold text-sky-800 underline underline-offset-2 hover:text-sky-950">
+        Active contracts
+      </Link>
+    )}
+  </div>
+);
+
+interface BidCardProps {
+  bid: BidForOwner;
+  isLowest: boolean;
+  /** Set only while this bid can be accepted. */
+  onAccept?: () => void;
+}
+
+const BidCard: React.FC<BidCardProps> = ({ bid, isLowest, onAccept }) => (
+  <article className={cn('rounded-xl border border-neutral-200 bg-white p-5 shadow-sm', bid.status === 'accepted' && 'border-emerald-500')}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <p className="font-bold text-neutral-900">{bid.bidder.displayName}</p>
@@ -98,9 +137,15 @@ const BidCard = ({ bid, isLowest }: { bid: BidForOwner; isLowest: boolean }) => 
       <ReputationBadge reputation={bid.reputation} />
     </div>
     {bid.note && <p className="mt-3 whitespace-pre-line text-sm text-neutral-700">“{bid.note}”</p>}
-    <div className="mt-3 flex items-center justify-between border-t border-neutral-100 pt-3 text-xs text-neutral-500">
-      <span>Placed {formatDistanceToNowStrict(bid.createdAt, { addSuffix: true })}</span>
-      <StatusBadge status={bid.status} />
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 pt-3 text-xs text-neutral-500">
+      <span className="flex flex-wrap items-center gap-2">
+        <StatusBadge status={bid.status} /> Placed {formatDistanceToNowStrict(bid.createdAt, { addSuffix: true })}
+      </span>
+      {onAccept && (
+        <Button type="button" size="sm" onClick={onAccept} aria-label={`Accept the bid from ${bid.bidder.displayName}`}>
+          Accept bid
+        </Button>
+      )}
     </div>
   </article>
 );

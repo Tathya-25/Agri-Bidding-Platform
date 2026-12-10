@@ -180,8 +180,8 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
 ```
 **No-show escape hatch:** from `active` the Producer may verify, but only with `outcome='not_done'`. This needs rating, review and `confirm: true`. It closes the order, notifies the contractor, and counts in reputation like any other Not Done. No `completion_submissions` row is created, so the contract shows "No proof submitted". Producers cannot pick Done or Half Done without a submission.
 
-**Atomic accept** (`services/bids.ts acceptBid`, one IMMEDIATE transaction):
-1. Run lazy expiry for the order.
+**Atomic accept** (`services/contracts.ts acceptBid`, one IMMEDIATE transaction from step 2):
+1. Run lazy expiry, in its own transaction, so that a 409 below does not roll it back.
 2. Assert the caller owns the order, the order is `open` and before its deadline, and the bid is `pending` and belongs to this order.
 3. Require a `termsVersion` that matches the current `producer_terms`.
 4. `UPDATE bids SET status='accepted'` on the winner (guarded).
@@ -193,7 +193,7 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
 
 `placeBid` checks `status='open'` inside its own IMMEDIATE transaction, which closes the old Firestore race.
 
-**Lazy expiry** (`services/expiry.ts`): a throttled middleware (at most every 30 s) plus an explicit call inside the place-bid and accept transactions. It sets `open` orders past `bidding_closes_at` to `expired`, sets their `pending` bids to `expired`, and notifies the producer and bidders.
+**Lazy expiry** (`services/expiry.ts`): a throttled middleware (at most every 30 s) plus an explicit call before the place-bid and accept transactions. It sets `open` orders past `bidding_closes_at` to `expired`, sets their `pending` bids to `expired`, and notifies the producer and bidders.
 
 **Verify** (one transaction):
 - Requires `status='submitted_for_review'` and the caller to be the producer.
@@ -232,7 +232,7 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
 | POST `/api/work-orders/:id/bids` | bidder; not before/after deadline; unique | `termsVersion` required; notifies producer |
 | GET `/api/work-orders/:id/bids` | owner only | includes each bidder's reputation summary |
 | POST `/api/work-orders/:id/ai-ranking` | owner, open | deterministic + optional Gemini |
-| POST `/api/work-orders/:id/accept` | owner | `{bidId, termsVersion}` → contract; 409 `ORDER_NOT_OPEN` / `BID_NOT_ACCEPTABLE` |
+| POST `/api/work-orders/:id/accept` | owner | `{bidId, termsVersion}` → contract; 409 `ORDER_NOT_OPEN` / `BIDDING_CLOSED` / `BID_NOT_ACCEPTABLE` |
 | GET `/api/bids/mine?tab=submitted\|approved\|archived` | bidder | |
 | GET `/api/contracts?tab=active\|archived` | producer (own) / contractor (own) | |
 | GET `/api/contracts/:id` | contract parties | includes submission, photos meta, review, liability summary |
@@ -321,6 +321,11 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
   - A second accept gets 409 and the toast shows it.
   - The winner can still bid on another open order.
   - Tests: concurrent accept and a bid racing an accept (only one wins; no `pending` bid left on an assigned order).
+- **Done (2026-12-10).** Deviations from this plan:
+  - `acceptBid` lives in `services/contracts.ts`, and the contract's `ai_recommendation_id` stays NULL until Slice 4.
+  - Cancelled and expired orders notify people too.
+  - The winner's Contractor badge appears through the 15 s notification poll, which also re-reads `/api/auth/me`.
+  - Contract notifications and contract cards link to existing tabs and the order page until Slice 5 adds `/contracts/:id`.
 
 **Day 3 PM, Slice 4: AI-assisted ranking**
 - `score.ts` (pure, unit-tested), `gemini.ts` (timeout + JSON schema), the endpoint, and a producer "AI Assist" panel: ranked list, score breakdown, rationale, source badge ("Gemini" / "Offline scoring").

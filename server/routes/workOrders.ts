@@ -5,6 +5,7 @@ import { requireAuth, requireRole } from '../middleware/auth.ts';
 import { asyncHandler } from '../middleware/errors.ts';
 import { imageUpload } from '../middleware/upload.ts';
 import { listBidsForOrder, placeBid } from '../services/bids.ts';
+import { acceptBid } from '../services/contracts.ts';
 import { cancelWorkOrder, createWorkOrder, getOrderDetail, listMyOrders, listOpenOrders } from '../services/workOrders.ts';
 import { clientInfo } from '../utils/http.ts';
 import { MAX_AREA_ACRES, MAX_BID_INR, MAX_BIDDING_DAYS } from '../../shared/constants.ts';
@@ -75,6 +76,8 @@ const PlaceBidSchema = z.object({
   termsVersion,
 });
 
+const AcceptBidSchema = z.object({ bidId: requiredText('Bid', 64), termsVersion });
+
 const MarketplaceQuery = z.object({ tab: z.literal('open').default('open') });
 const MineQuery = z.object({ tab: z.enum(['open', 'archived']).default('open') });
 
@@ -126,6 +129,12 @@ export function createWorkOrdersRouter({ uploadsDir }: { uploadsDir: string }) {
   // Sealed bids: the service lets only the order's owner through.
   router.get('/:id/bids', requireRole('producer'), (req, res) => {
     res.json({ bids: listBidsForOrder(getDb(), req.params.id, req.user!) });
+  });
+
+  router.post('/:id/accept', requireRole('producer'), (req, res) => {
+    const body = AcceptBidSchema.parse(req.body ?? {});
+    const contract = acceptBid(getDb(), { orderId: req.params.id, ...body }, req.user!, clientInfo(req));
+    res.status(201).json({ contract });
   });
 
   return router;

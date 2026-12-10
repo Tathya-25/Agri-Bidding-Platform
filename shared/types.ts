@@ -179,16 +179,76 @@ export type MyBidsTab = 'submitted' | 'approved' | 'archived';
 /** A bidder's own bid, with the order it was placed on and (if it won) the contract. */
 export interface MyBid extends MyBidSummary {
   order: WorkOrderBase;
-  contract: {
-    id: string;
-    status: ContractStatus;
-    agreedAmountInr: number;
-    verificationOutcome: VerificationOutcome | null;
-    rating: number | null;
-  } | null;
+  contract: ContractBase | null;
 }
 
 export interface MyBidsResponse {
   bids: MyBid[];
   counts: Record<MyBidsTab, number>;
+}
+
+// ---- Contracts (Slice 3) ----
+
+export interface AcceptBidRequest {
+  bidId: string;
+  /** Version of the Producer Terms the user was shown and accepted. */
+  termsVersion: string;
+}
+
+export interface ContractBase {
+  id: string;
+  status: ContractStatus;
+  agreedAmountInr: number;
+  /** Set once the Producer has verified the work, with the star rating (1–5). */
+  verificationOutcome: VerificationOutcome | null;
+  rating: number | null;
+}
+
+/** A contract as either of its parties sees it. The Producer is `order.producer`. */
+export interface ContractSummary extends ContractBase {
+  /** When the bid was accepted. */
+  createdAt: number;
+  contractor: { id: string; displayName: string; orgName: string | null };
+  order: WorkOrderBase;
+}
+
+export type ContractTab = 'active' | 'archived';
+
+export interface ContractsResponse {
+  contracts: ContractSummary[];
+  counts: Record<ContractTab, number>;
+}
+
+// ---- Notifications (Slice 3) ----
+
+export type NotificationType =
+  | 'bid_placed'
+  | 'bid_accepted'
+  | 'bid_rejected'
+  | 'bid_expired'
+  | 'order_cancelled'
+  | 'order_expired'
+  // Seeded now, sent by the contract workspace from Slice 5.
+  | 'submission'
+  | 'verified';
+
+/** Named to avoid the browser's own `Notification`. */
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string | null;
+  /** In-app path to open. */
+  link: string | null;
+  isRead: boolean;
+  createdAt: number;
+}
+
+export interface UnreadCountResponse {
+  unreadCount: number;
+}
+
+export interface NotificationsResponse extends UnreadCountResponse {
+  /** Newest first, at most 100. */
+  notifications: AppNotification[];
 }

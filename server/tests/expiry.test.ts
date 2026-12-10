@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { getDb } from '../db/connection.ts';
 import { createExpirySweep, expireOverdueOrders } from '../services/expiry.ts';
 import {
-  acceptBidDirectly,
+  acceptBid,
   assertError,
   bidBody,
   Client,
@@ -38,7 +38,7 @@ test('an overdue open order and its pending bids expire; everything else is unto
   const futureBid = await postBid(bidder, future.id, 1000);
   const assigned = await postOrder(producer);
   const acceptedBid = await postBid(bidder, assigned.id, 1000);
-  acceptBidDirectly(assigned.id, acceptedBid);
+  await acceptBid(producer, assigned.id, acceptedBid);
   makeOverdue(overdue.id);
   makeOverdue(assigned.id); // past its deadline, but already assigned
 

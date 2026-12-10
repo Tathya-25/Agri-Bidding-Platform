@@ -8,9 +8,11 @@ import { loadSession } from './middleware/auth.ts';
 import { requireCsrfHeader } from './middleware/csrf.ts';
 import { createAuthRouter } from './routes/auth.ts';
 import { bidsRouter } from './routes/bids.ts';
+import { contractsRouter } from './routes/contracts.ts';
 import { healthRouter } from './routes/health.ts';
 import { legalRouter } from './routes/legal.ts';
 import { createMediaRouter } from './routes/media.ts';
+import { notificationsRouter } from './routes/notifications.ts';
 import { createWorkOrdersRouter } from './routes/workOrders.ts';
 import { createExpirySweep } from './services/expiry.ts';
 
@@ -43,6 +45,8 @@ export function createApp(options: AppOptions = {}) {
   api.use('/legal', legalRouter);
   api.use('/work-orders', createWorkOrdersRouter({ uploadsDir }));
   api.use('/bids', bidsRouter);
+  api.use('/contracts', contractsRouter);
+  api.use('/notifications', notificationsRouter);
   api.use(apiNotFound);
   app.use('/api', api);
 

@@ -6,7 +6,7 @@ import { seedDemoData } from '../db/seed.ts';
 import { hashPassword } from '../services/auth.ts';
 import type { BidForOwner, MyBidsResponse, MyBidsTab } from '../../shared/types.ts';
 import {
-  acceptBidDirectly,
+  acceptBid,
   assertError,
   bidBody,
   Client,
@@ -15,6 +15,7 @@ import {
   postOrder,
   registerUser,
   startTestApp,
+  verifyDirectly,
   type TestApp,
 } from './helpers.ts';
 
@@ -79,7 +80,7 @@ test('invalid bids are refused', async () => {
 
 test('bids on assigned or cancelled orders are a 409', async () => {
   const assigned = await postOrder(producer);
-  acceptBidDirectly(assigned.id, await postBid(bidderA, assigned.id, 5000));
+  await acceptBid(producer, assigned.id, await postBid(bidderA, assigned.id, 5000));
   await assertError(await bidderB.request('POST', `/api/work-orders/${assigned.id}/bids`, bidBody(4000)), 409, 'ORDER_NOT_OPEN');
 
   const cancelled = await postOrder(producer);
@@ -104,6 +105,10 @@ test('sealed bids: bidder B never sees bidder A\'s bid through any endpoint', as
       '/api/bids/mine?tab=approved',
       '/api/bids/mine?tab=archived',
       '/api/auth/me',
+      '/api/contracts?tab=active',
+      '/api/contracts?tab=archived',
+      '/api/notifications',
+      '/api/notifications/unread-count',
     ];
     for (const url of endpoints) {
       const text = await (await bidderB.request('GET', url)).text();
@@ -117,8 +122,16 @@ test('sealed bids: bidder B never sees bidder A\'s bid through any endpoint', as
   await postBid(bidderB, order.id, 60000);
   await probe('after B bids');
 
-  acceptBidDirectly(order.id, bidId);
+  const contractId = await acceptBid(producer, order.id, bidId);
   await probe('after A wins');
+  const contract = await bidderB.request('GET', `/api/contracts/${contractId}`);
+  const text = await contract.clone().text();
+  for (const secret of secrets) assert.ok(!text.includes(secret), `contract leaks "${secret}"`);
+  await assertError(contract, 403, 'FORBIDDEN');
+
+  // The loser is told, without the winner's name or price.
+  const { notifications } = await (await bidderB.request('GET', '/api/notifications')).json();
+  assert.ok(notifications.some((n: { type: string; body: string }) => n.type === 'bid_rejected' && n.body.includes(order.title)));
 });
 
 test('only the owner reads an order\'s bids, cheapest first, with each bidder\'s reputation', async () => {
@@ -127,7 +140,8 @@ test('only the owner reads an order\'s bids, cheapest first, with each bidder\'s
 
   // The veteran has one verified job, with a review.
   const past = await postOrder(producer);
-  const contractId = acceptBidDirectly(past.id, await postBid(veteran, past.id, 8000), 'verified');
+  const contractId = await acceptBid(producer, past.id, await postBid(veteran, past.id, 8000));
+  verifyDirectly(contractId);
   getDb()
     .prepare(
       `INSERT INTO reviews (id, contract_id, producer_id, contractor_id, rating, body, created_at)

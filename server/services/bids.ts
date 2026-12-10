@@ -5,6 +5,7 @@ import type { ClientInfo } from '../utils/http.ts';
 import type { UserRow } from './auth.ts';
 import { expireOverdueOrders } from './expiry.ts';
 import { assertCurrentTermsVersion, recordAcceptance } from './legal.ts';
+import { links, notify } from './notifications.ts';
 import { getReputations } from './reputation.ts';
 import { assertOrderOwner, findOrderOrThrow, ORDER_COLUMNS, toWorkOrderBase, type OrderRow } from './workOrders.ts';
 import type {
@@ -65,6 +66,14 @@ export function placeBid(db: Db, input: NewBid, bidder: UserRow, client: ClientI
       subjectId: bid.id,
       now,
       ...client,
+    });
+    notify(db, {
+      userId: order.producer_id,
+      type: 'bid_placed',
+      title: 'New bid received',
+      body: `${bidder.display_name} placed a bid on ${order.title}.`,
+      link: links.producerOrder(order.id),
+      now,
     });
     return bid;
   });

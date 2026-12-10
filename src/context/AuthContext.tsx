@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, authApi } from '../services/api';
 import type { LoginRequest, MeResponse, PublicUser, RegisterRequest, TermsVersions } from '@/shared/types';
 
@@ -33,10 +33,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Counts logins and logouts. A refresh that started before one is out of date when it
+  // arrives, and must not bring back a user who has just signed out.
+  const signIns = useRef(0);
+
   const refresh = useCallback(async () => {
+    const startedAt = signIns.current;
     try {
-      setMe(await authApi.me());
+      const next = await authApi.me();
+      if (startedAt !== signIns.current) return;
+      // This runs every few seconds: re-render the app only if something changed.
+      setMe((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     } catch (err) {
+      if (startedAt !== signIns.current) return;
       if (err instanceof ApiError && err.status === 401) {
         setMe(null);
       } else {
@@ -50,25 +59,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refresh().finally(() => setLoading(false));
   }, [refresh]);
 
-  const login = useCallback(async (body: LoginRequest) => {
-    const res = await authApi.login(body);
-    setMe(res);
-    return res.user;
+  const setSession = useCallback((next: MeResponse | null) => {
+    signIns.current++;
+    setMe(next);
   }, []);
 
-  const register = useCallback(async (body: RegisterRequest) => {
-    const res = await authApi.register(body);
-    setMe(res);
-    return res.user;
-  }, []);
+  const login = useCallback(
+    async (body: LoginRequest) => {
+      const res = await authApi.login(body);
+      setSession(res);
+      return res.user;
+    },
+    [setSession],
+  );
+
+  const register = useCallback(
+    async (body: RegisterRequest) => {
+      const res = await authApi.register(body);
+      setSession(res);
+      return res.user;
+    },
+    [setSession],
+  );
 
   const logout = useCallback(async () => {
     try {
       await authApi.logout();
     } finally {
-      setMe(null);
+      setSession(null);
     }
-  }, []);
+  }, [setSession]);
 
   const value = useMemo<AuthContextType>(
     () => ({

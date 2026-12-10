@@ -1,9 +1,11 @@
 import type { RequestHandler } from 'express';
 import { getDb, runInImmediateTransaction, type Db } from '../db/connection.ts';
+import { links, notify } from './notifications.ts';
 
 /**
  * Lazy expiry: there is no cron job. Open orders whose bidding deadline has passed
  * become `expired`, together with their pending bids, the next time anyone looks.
+ * The Producer and those bidders are notified.
  *
  * Runs in its own transaction, so never call it inside another one. A caller that
  * goes on to throw (e.g. a late bid's 409) must not roll the expiry back.
@@ -22,13 +24,33 @@ export function expireOverdueOrders(db: Db, now = Date.now()): number {
       .prepare(
         `UPDATE work_orders SET status = 'expired', updated_at = ?
           WHERE status = 'open' AND bidding_closes_at <= ?
-        RETURNING id`,
+        RETURNING id, producer_id, title`,
       )
-      .all(now, now) as { id: string }[];
+      .all(now, now) as { id: string; producer_id: string; title: string }[];
     const expireBids = db.prepare(
-      `UPDATE bids SET status = 'expired', decided_at = ? WHERE work_order_id = ? AND status = 'pending'`,
+      `UPDATE bids SET status = 'expired', decided_at = ? WHERE work_order_id = ? AND status = 'pending' RETURNING bidder_id`,
     );
-    for (const { id } of expired) expireBids.run(now, id);
+    for (const order of expired) {
+      const bidders = expireBids.all(now, order.id) as { bidder_id: string }[];
+      notify(db, {
+        userId: order.producer_id,
+        type: 'order_expired',
+        title: 'Work order expired',
+        body: `Bidding on ${order.title} closed without an accepted bid.`,
+        link: links.producerOrder(order.id),
+        now,
+      });
+      for (const { bidder_id } of bidders) {
+        notify(db, {
+          userId: bidder_id,
+          type: 'bid_expired',
+          title: 'Bid expired',
+          body: `Bidding on ${order.title} closed and no bid was accepted.`,
+          link: links.archivedBids,
+          now,
+        });
+      }
+    }
     return expired.length;
   });
 }

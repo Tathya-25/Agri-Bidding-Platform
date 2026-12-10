@@ -1,9 +1,10 @@
 import { useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ChevronRight, FileCheck2, Gavel, Plus } from 'lucide-react';
+import { ChevronRight, Gavel, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePolling } from '../hooks/usePolling';
-import { workOrdersApi } from '../services/api';
+import { contractsApi, workOrdersApi } from '../services/api';
+import { ContractCard } from '../components/contracts/ContractCard';
 import { Deadline } from '../components/orders/Deadline';
 import { OrderFacts } from '../components/orders/OrderFacts';
 import { OrderImage } from '../components/orders/OrderImage';
@@ -20,15 +21,27 @@ export const ProducerDashboard = () => {
   const navigate = useNavigate();
   const [tab, setTab] = useTab(TABS);
 
-  // The contracts tab has no list of its own yet, but still needs the counts.
-  const listTab = tab === 'archived' ? 'archived' : 'open';
-  const load = useCallback(async () => ({ listTab, ...(await workOrdersApi.mine(listTab)) }), [listTab]);
+  const load = useCallback(async () => {
+    if (tab !== 'contracts') return { tab, contracts: [], ...(await workOrdersApi.mine(tab)) };
+    // The contracts tab still needs the order counts, which come with any order list.
+    const [{ counts }, { contracts }] = await Promise.all([workOrdersApi.mine('open'), contractsApi.list('active')]);
+    return { tab, contracts, orders: [], counts };
+  }, [tab]);
   const { data, error, refresh } = usePolling(load);
   const counts = data?.counts;
 
   const list = () => {
-    // The previous tab's orders may still be here while the new tab loads.
-    if (!data || data.listTab !== listTab) return error ? null : <Loading />;
+    // The previous tab's list may still be here while the new tab loads.
+    if (!data || data.tab !== tab) return error ? null : <Loading />;
+    if (data.contracts.length > 0) {
+      return (
+        <div className="space-y-4">
+          {data.contracts.map((contract) => (
+            <ContractCard key={contract.id} contract={contract} />
+          ))}
+        </div>
+      );
+    }
     if (data.orders.length > 0) {
       return (
         <div className="space-y-4">
@@ -37,6 +50,9 @@ export const ProducerDashboard = () => {
           ))}
         </div>
       );
+    }
+    if (tab === 'contracts') {
+      return <EmptyState title="No active contracts">When you accept a bid, the job moves here until the work is verified.</EmptyState>;
     }
     return tab === 'open' ? (
       <EmptyState title="No open work orders">
@@ -72,23 +88,10 @@ export const ProducerDashboard = () => {
         onChange={setTab}
       />
       {error && <ErrorBanner message={error} onRetry={refresh} />}
-      {tab === 'contracts' ? <ContractsPlaceholder count={counts?.activeContracts} /> : list()}
+      {list()}
     </div>
   );
 };
-
-/** Until Slice 3 brings the contract list. */
-const ContractsPlaceholder = ({ count }: { count: number | undefined }) => (
-  <div className="rounded-xl border border-neutral-200 bg-white p-10 text-center shadow-sm">
-    <div className="mx-auto mb-3 inline-flex rounded-lg bg-emerald-50 p-3 text-emerald-700">
-      <FileCheck2 className="h-6 w-6" />
-    </div>
-    <h3 className="text-lg font-medium text-neutral-900">
-      {count === undefined ? 'Active contracts' : `${count} active ${count === 1 ? 'contract' : 'contracts'}`}
-    </h3>
-    <p className="mt-2 text-sm text-neutral-500">The contract list and workspace are coming in the next update.</p>
-  </div>
-);
 
 const OrderCard = ({ order }: { order: WorkOrderForOwner }) => (
   <Link

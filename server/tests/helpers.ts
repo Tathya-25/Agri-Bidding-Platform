@@ -152,21 +152,22 @@ export function makeOverdue(orderId: string): void {
   getDb().prepare('UPDATE work_orders SET bidding_closes_at = ? WHERE id = ?').run(Date.now() - 1000, orderId);
 }
 
-/** Stands in for Slice 3's accept: marks the bid accepted, the order assigned, and creates the contract. */
-export function acceptBidDirectly(orderId: string, bidId: string, status: 'active' | 'verified' = 'active'): string {
+export function acceptBody(bidId: string, overrides: Record<string, unknown> = {}) {
+  return { bidId, termsVersion: CURRENT_TERMS_VERSIONS.producer_terms, ...overrides };
+}
+
+/** The Producer accepts a bid. Returns the new contract's id. */
+export async function acceptBid(producer: Client, orderId: string, bidId: string): Promise<string> {
+  const res = await producer.request('POST', `/api/work-orders/${orderId}/accept`, acceptBody(bidId));
+  assert.equal(res.status, 201, await res.clone().text());
+  return (await res.json()).contract.id;
+}
+
+/** Stands in for Slice 5's verify: the work is Done, the contract verified and the order closed. */
+export function verifyDirectly(contractId: string): void {
   const db = getDb();
-  const id = crypto.randomUUID();
-  const now = Date.now();
-  db.prepare(`UPDATE bids SET status = 'accepted', decided_at = ? WHERE id = ?`).run(now, bidId);
-  db.prepare(`UPDATE bids SET status = 'rejected', decided_at = ? WHERE work_order_id = ? AND id <> ?`).run(now, orderId, bidId);
-  db.prepare(`UPDATE work_orders SET status = ? WHERE id = ?`).run(status === 'verified' ? 'closed' : 'assigned', orderId);
-  db.prepare(
-    `INSERT INTO contracts (id, work_order_id, bid_id, producer_id, contractor_id, agreed_amount_inr, status,
-                            verification_outcome, created_at, verified_at)
-     SELECT ?, w.id, b.id, w.producer_id, b.bidder_id, b.amount_inr, ?, ?, ?, ?
-       FROM bids b JOIN work_orders w ON w.id = b.work_order_id WHERE b.id = ?`,
-  ).run(id, status, status === 'verified' ? 'done' : null, now, status === 'verified' ? now : null, bidId);
-  return id;
+  db.prepare(`UPDATE contracts SET status = 'verified', verification_outcome = 'done', verified_at = ? WHERE id = ?`).run(Date.now(), contractId);
+  db.prepare(`UPDATE work_orders SET status = 'closed' WHERE id = (SELECT work_order_id FROM contracts WHERE id = ?)`).run(contractId);
 }
 
 /** Status of one row, straight from the database. */

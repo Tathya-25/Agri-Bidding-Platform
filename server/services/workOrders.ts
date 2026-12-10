@@ -6,6 +6,7 @@ import type { ClientInfo } from '../utils/http.ts';
 import type { UserRow } from './auth.ts';
 import { expireOverdueOrders } from './expiry.ts';
 import { assertCurrentTermsVersion, recordAcceptance } from './legal.ts';
+import { links, notify } from './notifications.ts';
 import type {
   BidStatus,
   MyBidSummary,
@@ -127,6 +128,7 @@ function getOrderForOwner(db: Db, orderId: string): WorkOrderForOwner {
 interface OrderGuardRow {
   id: string;
   producer_id: string;
+  title: string;
   status: WorkOrderStatus;
   bidding_closes_at: number;
 }
@@ -134,7 +136,7 @@ interface OrderGuardRow {
 /** 404 for an unknown order. */
 export function findOrderOrThrow(db: Db, orderId: string): OrderGuardRow {
   const row = db
-    .prepare('SELECT id, producer_id, status, bidding_closes_at FROM work_orders WHERE id = ?')
+    .prepare('SELECT id, producer_id, title, status, bidding_closes_at FROM work_orders WHERE id = ?')
     .get(orderId) as unknown as OrderGuardRow | undefined;
   if (!row) throw new ApiError(404, 'ORDER_NOT_FOUND', 'This work order does not exist.');
   return row;
@@ -255,18 +257,31 @@ export async function createWorkOrder(db: Db, input: NewWorkOrder, ctx: CreateOr
   return getOrderForOwner(db, id);
 }
 
-/** Open orders only. Pending bids are rejected with it. */
+/** Open orders only. Pending bids are rejected with it, and their bidders told. */
 export function cancelWorkOrder(db: Db, orderId: string, producer: Pick<UserRow, 'id'>, now = Date.now()): WorkOrderForOwner {
   expireOverdueOrders(db, now);
   runInImmediateTransaction(db, () => {
-    assertOrderOwner(findOrderOrThrow(db, orderId), producer);
+    const order = findOrderOrThrow(db, orderId);
+    assertOrderOwner(order, producer);
     const { changes } = db
       .prepare(`UPDATE work_orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'open'`)
       .run(now, orderId);
     if (Number(changes) !== 1) {
       throw new ApiError(409, 'ORDER_NOT_OPEN', 'Only an open work order can be cancelled.');
     }
-    db.prepare(`UPDATE bids SET status = 'rejected', decided_at = ? WHERE work_order_id = ? AND status = 'pending'`).run(now, orderId);
+    const rejected = db
+      .prepare(`UPDATE bids SET status = 'rejected', decided_at = ? WHERE work_order_id = ? AND status = 'pending' RETURNING bidder_id`)
+      .all(now, orderId) as { bidder_id: string }[];
+    for (const { bidder_id } of rejected) {
+      notify(db, {
+        userId: bidder_id,
+        type: 'order_cancelled',
+        title: 'Work order cancelled',
+        body: `The Producer cancelled ${order.title}, so your bid is closed.`,
+        link: links.archivedBids,
+        now,
+      });
+    }
   });
   return getOrderForOwner(db, orderId);
 }

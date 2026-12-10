@@ -2,11 +2,13 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, homePathFor, useAuth } from './context/AuthContext';
+import { NotificationsProvider } from './context/NotificationsContext';
 import { Navbar } from './components/layout/Navbar';
 import { AuthPage } from './pages/Auth';
 import { CreateWorkOrder } from './pages/CreateWorkOrder';
 import { Marketplace } from './pages/Marketplace';
 import { MyBids } from './pages/MyBids';
+import { Notifications } from './pages/Notifications';
 import { ProducerDashboard } from './pages/ProducerDashboard';
 import { ProducerOrderDetail } from './pages/ProducerOrderDetail';
 import type { UserRole } from '@/shared/types';
@@ -38,7 +40,7 @@ const AppContent = () => {
 
   return (
     <div className="min-h-screen bg-neutral-50 text-neutral-900 font-sans selection:bg-emerald-100">
-      <Toaster position="top-right" toastOptions={{ className: 'text-sm font-medium rounded-lg' }} />
+      <Toaster position="top-right" containerStyle={{ top: 72 }} toastOptions={{ className: 'text-sm font-medium rounded-lg' }} />
       {user && <Navbar />}
 
       <main>
@@ -85,6 +87,14 @@ const AppContent = () => {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/notifications"
+            element={
+              <ProtectedRoute>
+                <Notifications />
+              </ProtectedRoute>
+            }
+          />
           {/* Old prototype path */}
           <Route path="/customer-dashboard" element={<Navigate to="/producer" replace />} />
           <Route path="*" element={<HomeRedirect />} />
@@ -97,9 +107,11 @@ const AppContent = () => {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AppContent />
-      </BrowserRouter>
+      <NotificationsProvider>
+        <BrowserRouter>
+          <AppContent />
+        </BrowserRouter>
+      </NotificationsProvider>
     </AuthProvider>
   );
 }
