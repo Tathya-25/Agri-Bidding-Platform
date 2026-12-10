@@ -6,10 +6,10 @@ import { OrderImage } from '../orders/OrderImage';
 import { StatusBadge } from '../orders/StatusBadge';
 import type { ContractSummary } from '@/shared/types';
 
-/** A contract in its Producer's list. Opens the order page until Slice 5 adds the contract workspace. */
+/** A contract in its Producer's list. */
 export const ContractCard = ({ contract }: { contract: ContractSummary }) => (
   <Link
-    to={`/producer/orders/${contract.order.id}`}
+    to={`/contracts/${contract.id}`}
     className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 sm:flex-row"
   >
     <OrderImage order={contract.order} className="sm:aspect-auto sm:w-56 sm:shrink-0" />
@@ -35,7 +35,7 @@ export const ContractCard = ({ contract }: { contract: ContractSummary }) => (
       <div className="mt-auto flex items-center justify-between border-t border-neutral-100 pt-3 text-sm">
         <span className="text-xs text-neutral-500">Accepted {formatDate(contract.createdAt)}</span>
         <span className="flex items-center font-medium text-emerald-700">
-          View <ChevronRight className="h-4 w-4" />
+          {contract.status === 'submitted_for_review' ? 'Review the work' : 'Open contract'} <ChevronRight className="h-4 w-4" />
         </span>
       </div>
     </div>

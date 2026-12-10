@@ -50,6 +50,15 @@ test('seed fills every view, is idempotent, and its demo users can log in', asyn
     assert.equal(count(`SELECT COUNT(*) AS n FROM legal_acceptances WHERE context = 'registration'`), 5);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 
+    // Notifications about a contract open it, and belong to one of its two parties.
+    const about = `FROM notifications n WHERE n.type IN ('bid_accepted', 'submission', 'verified')`;
+    assert.ok(count(`SELECT COUNT(*) AS n ${about}`) >= 5);
+    assert.equal(
+      count(`SELECT COUNT(*) AS n ${about} AND NOT EXISTS (
+               SELECT 1 FROM contracts c WHERE n.link = '/contracts/' || c.id AND n.user_id IN (c.producer_id, c.contractor_id))`),
+      0,
+    );
+
     // Every referenced image exists on disk, and stale files from the first run were removed.
     const images = db.prepare(`SELECT image_path AS f FROM work_orders UNION ALL SELECT file_name AS f FROM submission_photos`).all() as { f: string }[];
     for (const { f } of images) assert.ok(fs.existsSync(path.join(uploadsDir, f)), f);

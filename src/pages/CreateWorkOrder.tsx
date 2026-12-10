@@ -1,17 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ImagePlus, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
+import { useObjectUrl } from '../hooks/useObjectUrl';
 import { ApiError, errorMessage, workOrdersApi } from '../services/api';
+import { prepareImage } from '../utils/prepareImage';
 import { TermsConsent } from '../components/legal/TermsConsent';
 import { Button } from '../components/ui/Button';
 import { Select, Textarea } from '../components/ui/Field';
 import { Input } from '../components/ui/Input';
-import { CROP_TYPES, IMAGE_MIME_TYPES, INDIAN_STATES, MAX_AREA_ACRES, MAX_IMAGE_BYTES } from '@/shared/constants';
+import { CROP_TYPES, IMAGE_MIME_TYPES, INDIAN_STATES, MAX_AREA_ACRES } from '@/shared/constants';
 
 const OTHER = 'Other';
-const MAX_IMAGE_MB = MAX_IMAGE_BYTES / 1024 / 1024;
 
 /** `<input type="date">` gives "yyyy-mm-dd": read it in the user's own time zone (Date would assume UTC). */
 const startOfDay = (date: string) => new Date(`${date}T00:00:00`).getTime();
@@ -172,28 +173,20 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 );
 
 const ImagePicker = ({ image, onChange }: { image: File | null; onChange: (file: File | null) => void }) => {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewUrl = useObjectUrl(image);
+  const [isPreparing, setIsPreparing] = useState(false);
 
-  useEffect(() => {
-    if (!image) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(image);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [image]);
-
-  const handlePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // so that picking the same file again still counts as a change
     if (!file) return;
-    if (!(IMAGE_MIME_TYPES as readonly string[]).includes(file.type)) {
-      toast.error('Choose a JPEG, PNG or WebP photo.');
-    } else if (file.size > MAX_IMAGE_BYTES) {
-      toast.error(`That photo is ${(file.size / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_IMAGE_MB} MB.`);
-    } else {
-      onChange(file);
+    setIsPreparing(true);
+    try {
+      onChange(await prepareImage(file));
+    } catch (err) {
+      toast.error(errorMessage(err, 'That photo could not be used.'));
+    } finally {
+      setIsPreparing(false);
     }
   };
 
@@ -210,9 +203,9 @@ const ImagePicker = ({ image, onChange }: { image: File | null; onChange: (file:
       ) : (
         <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-neutral-300 p-6 text-center hover:border-emerald-400 hover:bg-emerald-50/50 focus-within:ring-2 focus-within:ring-emerald-500">
           <ImagePlus className="h-7 w-7 text-neutral-400" />
-          <span className="text-sm font-medium text-neutral-700">Choose a photo</span>
-          <span className="text-xs text-neutral-500">JPEG, PNG or WebP, up to {MAX_IMAGE_MB} MB</span>
-          <input type="file" accept={IMAGE_MIME_TYPES.join(',')} onChange={handlePick} className="sr-only" />
+          <span className="text-sm font-medium text-neutral-700">{isPreparing ? 'Preparing…' : 'Choose a photo'}</span>
+          <span className="text-xs text-neutral-500">JPEG, PNG or WebP. Large photos are shrunk for you.</span>
+          <input type="file" accept={IMAGE_MIME_TYPES.join(',')} onChange={handlePick} disabled={isPreparing} className="sr-only" />
         </label>
       )}
     </div>

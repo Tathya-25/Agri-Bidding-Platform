@@ -87,6 +87,12 @@ export interface LegalPolicy {
   sections: LegalSection[];
 }
 
+/** The platform's role in short, shown on every contract. */
+export interface LiabilitySummary {
+  heading: string;
+  points: string[];
+}
+
 // ---- Work orders & sealed bids (Slice 2) ----
 
 /** Fields of a work order that everyone allowed to see the order may see. */
@@ -156,6 +162,23 @@ export interface ReputationSummary {
   reviewCount: number;
 }
 
+/** A past review, as other Producers see it: no amount, and nothing that identifies the contract. */
+export interface ReputationReview {
+  cropType: string;
+  outcome: VerificationOutcome;
+  rating: number;
+  body: string;
+  reviewerName: string;
+  createdAt: number;
+}
+
+export interface UserReputation {
+  user: { id: string; displayName: string; orgName: string | null };
+  reputation: ReputationSummary;
+  /** Newest first. */
+  recentReviews: ReputationReview[];
+}
+
 /** A bid as the owner of the order sees it. */
 export interface BidForOwner {
   id: string;
@@ -213,6 +236,65 @@ export interface ContractSummary extends ContractBase {
 }
 
 export type ContractTab = 'active' | 'archived';
+
+// ---- Contract workspace (Slice 5) ----
+
+/** Which side of a contract someone is on. Derived from the contract, never from the account's role. */
+export type ContractParty = 'producer' | 'contractor';
+
+export interface ProofPhoto {
+  id: string;
+  /** `/api/contracts/:id/photos/:photoId`, for the contract's two parties only. */
+  url: string;
+  /** A seeded placeholder rather than an uploaded photo. */
+  isPlaceholder: boolean;
+}
+
+/** The Contractor's proof of completion. One per contract. */
+export interface ProofSubmission {
+  note: string | null;
+  submittedAt: number;
+  photos: ProofPhoto[];
+}
+
+/** The Producer's final review. One per contract. */
+export interface ContractReview {
+  rating: number;
+  body: string;
+  createdAt: number;
+}
+
+/** Everything the contract's page shows. */
+export interface ContractDetail extends ContractSummary {
+  viewer: ContractParty;
+  verifiedAt: number | null;
+  /** Null until the Contractor submits proof, and for good after a no-show. */
+  submission: ProofSubmission | null;
+  /** Null until the Producer verifies the work. */
+  review: ContractReview | null;
+  liabilitySummary: LiabilitySummary;
+}
+
+export interface VerifyContractRequest {
+  outcome: VerificationOutcome;
+  /** 1–5. */
+  rating: number;
+  review: string;
+  /**
+   * The status the Producer was looking at. The verdict is final, so if the Contractor
+   * has submitted proof since then, the server refuses with 409 `CONTRACT_CHANGED`.
+   */
+  expectedStatus?: ContractStatus;
+}
+
+export interface ContractComment {
+  id: string;
+  authorName: string;
+  authorParty: ContractParty;
+  isMine: boolean;
+  body: string;
+  createdAt: number;
+}
 
 export interface ContractsResponse {
   contracts: ContractSummary[];
@@ -272,9 +354,9 @@ export type NotificationType =
   | 'bid_expired'
   | 'order_cancelled'
   | 'order_expired'
-  // Seeded now, sent by the contract workspace from Slice 5.
   | 'submission'
-  | 'verified';
+  | 'verified'
+  | 'comment';
 
 /** Named to avoid the browser's own `Notification`. */
 export interface AppNotification {

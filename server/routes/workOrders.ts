@@ -10,24 +10,10 @@ import type { GeminiBackend } from '../services/ranking/gemini.ts';
 import { rankBidsForOrder } from '../services/ranking/index.ts';
 import { cancelWorkOrder, createWorkOrder, getOrderDetail, listMyOrders, listOpenOrders } from '../services/workOrders.ts';
 import { clientInfo } from '../utils/http.ts';
+import { optionalText, requiredText } from '../utils/validation.ts';
 import { MAX_AREA_ACRES, MAX_BID_INR, MAX_BIDDING_DAYS } from '../../shared/constants.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
-
-const requiredText = (label: string, max: number) =>
-  z
-    .string({ error: `${label} is required.` })
-    .trim()
-    .min(1, `${label} is required.`)
-    .max(max, `${label} must be at most ${max} characters.`);
-
-const optionalText = (label: string, max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max, `${label} must be at most ${max} characters.`)
-    .optional()
-    .transform((v) => (v ? v : null));
 
 const termsVersion = requiredText('Acceptance of the Terms & Conditions', 20);
 

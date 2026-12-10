@@ -5,7 +5,7 @@
 // stored legal_acceptances row still points at the exact wording the user saw.
 // Drafted as an academic template; the wording is subject to faculty review.
 
-import type { LegalPolicy, LegalSection, PolicyKey, TermsVersions, UserRole } from './types.ts';
+import type { LegalPolicy, LegalSection, LiabilitySummary, PolicyKey, TermsVersions, UserRole } from './types.ts';
 
 const EFFECTIVE_DATE = '2026-12-09';
 
@@ -165,6 +165,17 @@ const bidderTerms: LegalPolicy = {
 export const LEGAL_POLICIES: Record<PolicyKey, LegalPolicy> = {
   producer_terms: producerTerms,
   bidder_terms: bidderTerms,
+};
+
+/** Shown on every contract. It only restates the Terms above, so keep it in step with them. */
+export const PLATFORM_LIABILITY_SUMMARY: LiabilitySummary = {
+  heading: 'AgriBids is only an intermediary',
+  points: [
+    'This contract is a direct agreement between the Producer and the Contractor. AgriBids records it but is not a party to it, and does not guarantee the work or the payment.',
+    'The Producer pays the Contractor directly, outside the platform. AgriBids never handles money.',
+    'Crop, weather, equipment and safety risks rest with the two parties, never with AgriBids.',
+    'If you disagree: use the comments on this page, then good-faith talks, then local mediation, then applicable law.',
+  ],
 };
 
 export const CURRENT_TERMS_VERSIONS: TermsVersions = {

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, CalendarX2, CheckCheck, ClipboardCheck, Gavel, HardHat, XCircle, type LucideIcon } from 'lucide-react';
+import { Bell, CalendarX2, CheckCheck, ClipboardCheck, Gavel, HardHat, MessageSquare, XCircle, type LucideIcon } from 'lucide-react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import toast from 'react-hot-toast';
 import { useNotifications } from '../context/NotificationsContext';
@@ -21,6 +21,7 @@ const ICONS: Record<NotificationType, [icon: LucideIcon, className: string]> = {
   order_expired: [CalendarX2, 'bg-neutral-200 text-neutral-600'],
   submission: [ClipboardCheck, 'bg-amber-100 text-amber-800'],
   verified: [ClipboardCheck, 'bg-emerald-100 text-emerald-700'],
+  comment: [MessageSquare, 'bg-sky-100 text-sky-800'],
 };
 
 export const Notifications = () => {
@@ -64,7 +65,7 @@ export const Notifications = () => {
       {!data ? (
         !error && <Loading />
       ) : data.notifications.length === 0 ? (
-        <EmptyState title="No notifications yet">News about your bids and work orders appears here.</EmptyState>
+        <EmptyState title="No notifications yet">News about your bids, work orders and contracts appears here.</EmptyState>
       ) : (
         <ul className="divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
           {data.notifications.map((n) => (

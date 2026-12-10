@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { HardHat, Star } from 'lucide-react';
+import { ChevronRight, HardHat, Star } from 'lucide-react';
 import { usePolling } from '../hooks/usePolling';
 import { bidsApi } from '../services/api';
 import { Deadline } from '../components/orders/Deadline';
@@ -9,8 +9,10 @@ import { OrderImage } from '../components/orders/OrderImage';
 import { StatusBadge } from '../components/orders/StatusBadge';
 import { EmptyState, ErrorBanner, Loading } from '../components/ui/States';
 import { Tabs, useTab } from '../components/ui/Tabs';
+import { cn } from '../utils/cn';
 import { formatDateTime, formatInr } from '../utils/format';
-import type { MyBid, MyBidsTab, VerificationOutcome } from '@/shared/types';
+import { OUTCOME_LABELS } from '@/shared/constants';
+import type { MyBid, MyBidsTab } from '@/shared/types';
 
 const TABS = ['submitted', 'approved', 'archived'] as const;
 
@@ -67,8 +69,25 @@ export const MyBids = () => {
   );
 };
 
-const BidCard = ({ bid }: { bid: MyBid }) => (
-  <article className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm sm:flex-row">
+const cardClass = 'flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm sm:flex-row';
+
+/** A won bid opens its contract. */
+const BidCard = ({ bid }: { bid: MyBid }) =>
+  bid.contract ? (
+    <Link
+      to={`/contracts/${bid.contract.id}`}
+      className={cn(cardClass, 'transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500')}
+    >
+      <BidCardContent bid={bid} />
+    </Link>
+  ) : (
+    <article className={cardClass}>
+      <BidCardContent bid={bid} />
+    </article>
+  );
+
+const BidCardContent = ({ bid }: { bid: MyBid }) => (
+  <>
     <OrderImage order={bid.order} className="sm:aspect-auto sm:w-48 sm:shrink-0" />
     <div className="flex flex-1 flex-col gap-3 p-5">
       <div className="flex items-start justify-between gap-3">
@@ -93,19 +112,16 @@ const BidCard = ({ bid }: { bid: MyBid }) => (
         {bid.status === 'pending' && <Deadline closesAt={bid.order.biddingClosesAt} />}
       </div>
     </div>
-  </article>
+  </>
 );
 
-const OUTCOMES: Record<VerificationOutcome, string> = { done: 'Done', half_done: 'Half Done', not_done: 'Not Done' };
-
-/** Read-only for now: the contract workspace arrives in Slice 5. */
 const ContractLine = ({ contract }: { contract: NonNullable<MyBid['contract']> }) => (
   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-900">
     <span className="flex items-center gap-1.5 font-semibold">
       <HardHat className="h-4 w-4" />
       {contract.status === 'active' && 'You are the Contractor'}
       {contract.status === 'submitted_for_review' && 'Proof submitted, waiting for the Producer'}
-      {contract.status === 'verified' && `Verified: ${contract.verificationOutcome ? OUTCOMES[contract.verificationOutcome] : ''}`}
+      {contract.status === 'verified' && `Verified: ${contract.verificationOutcome ? OUTCOME_LABELS[contract.verificationOutcome] : ''}`}
     </span>
     <span>Agreed {formatInr(contract.agreedAmountInr)}</span>
     {contract.rating !== null && (
@@ -113,6 +129,8 @@ const ContractLine = ({ contract }: { contract: NonNullable<MyBid['contract']> }
         <Star className="h-4 w-4 fill-amber-400 text-amber-400" /> {contract.rating} / 5
       </span>
     )}
-    {contract.status !== 'verified' && <span className="text-xs text-sky-700">Contract workspace coming soon</span>}
+    <span className="ml-auto flex items-center font-medium">
+      {contract.status === 'active' ? 'Submit your work' : 'Open contract'} <ChevronRight className="h-4 w-4" />
+    </span>
   </div>
 );

@@ -5,6 +5,7 @@ import { AuthProvider, homePathFor, useAuth } from './context/AuthContext';
 import { NotificationsProvider } from './context/NotificationsContext';
 import { Navbar } from './components/layout/Navbar';
 import { AuthPage } from './pages/Auth';
+import { ContractWorkspace } from './pages/ContractWorkspace';
 import { CreateWorkOrder } from './pages/CreateWorkOrder';
 import { Marketplace } from './pages/Marketplace';
 import { MyBids } from './pages/MyBids';
@@ -84,6 +85,15 @@ const AppContent = () => {
             element={
               <ProtectedRoute role="bidder">
                 <MyBids />
+              </ProtectedRoute>
+            }
+          />
+          {/* Either role: the Contractor is a bidder. */}
+          <Route
+            path="/contracts/:id"
+            element={
+              <ProtectedRoute>
+                <ContractWorkspace />
               </ProtectedRoute>
             }
           />

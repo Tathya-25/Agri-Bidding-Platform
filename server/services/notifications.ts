@@ -9,8 +9,8 @@ const LIST_LIMIT = 100;
 /** Pages that notifications open. */
 export const links = {
   producerOrder: (orderId: string) => `/producer/orders/${orderId}`,
-  producerContracts: '/producer?tab=contracts',
-  approvedBids: '/my-bids?tab=approved',
+  /** For the contract's two parties only: a losing bidder must never be sent here. */
+  contract: (contractId: string) => `/contracts/${contractId}`,
   archivedBids: '/my-bids?tab=archived',
 } as const;
 

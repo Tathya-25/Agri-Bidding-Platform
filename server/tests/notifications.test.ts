@@ -59,9 +59,9 @@ test('accepting a bid notifies the winner and the losers, newest first', async (
   const order = await postOrder(producer);
   const bidA = await postBid(a, order.id, 25000);
   await postBid(b, order.id, 26000);
-  await acceptBid(producer, order.id, bidA);
+  const contractId = await acceptBid(producer, order.id, bidA);
 
-  assert.deepEqual(await summary(a), [['bid_accepted', '/my-bids?tab=approved']]);
+  assert.deepEqual(await summary(a), [['bid_accepted', `/contracts/${contractId}`]]);
   assert.match((await inbox(a)).notifications[0].title, /you are now the Contractor/);
   assert.deepEqual(await summary(b), [['bid_rejected', '/my-bids?tab=archived']]);
   assert.deepEqual(

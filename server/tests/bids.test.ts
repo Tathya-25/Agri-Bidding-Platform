@@ -15,19 +15,22 @@ import {
   postOrder,
   registerUser,
   startTestApp,
-  verifyDirectly,
+  submitProof,
+  verify,
   type TestApp,
 } from './helpers.ts';
 
 let app: TestApp;
 let producer: Client;
 let bidderA: Client;
+let bidderAId: string;
 let bidderB: Client;
 
 before(async () => {
   app = startTestApp();
   producer = (await registerUser(app.base, { role: 'producer' })).client;
-  bidderA = (await registerUser(app.base, { role: 'bidder', displayName: 'Secretive Anand', orgName: 'Anand Combines' })).client;
+  const a = await registerUser(app.base, { role: 'bidder', displayName: 'Secretive Anand', orgName: 'Anand Combines' });
+  [bidderA, bidderAId] = [a.client, a.me.user.id];
   bidderB = (await registerUser(app.base, { role: 'bidder', displayName: 'Bidder B' })).client;
 });
 after(() => app.close());
@@ -130,10 +133,35 @@ test('sealed bids: bidder B never sees bidder A\'s bid through any endpoint', as
 
   const contractId = await acceptBid(producer, order.id, bidId);
   await probe('after A wins');
-  const contract = await bidderB.request('GET', `/api/contracts/${contractId}`);
-  const text = await contract.clone().text();
-  for (const secret of secrets) assert.ok(!text.includes(secret), `contract leaks "${secret}"`);
-  await assertError(contract, 403, 'FORBIDDEN');
+  // The contract's own endpoints: before the proof, under review, and verified.
+  const probeContract = async (when: string, photoId = 'nope') => {
+    const url = `/api/contracts/${contractId}`;
+    const requests: [method: string, url: string, body?: unknown][] = [
+      ['GET', url],
+      ['GET', `${url}/comments`],
+      ['GET', `${url}/photos/${photoId}`],
+      ['GET', `/api/users/${bidderAId}/reputation`],
+      ['POST', `${url}/comments`, { body: 'hello' }],
+      ['POST', `${url}/submission`],
+      ['POST', `${url}/verify`, { outcome: 'done', rating: 5, review: 'mine' }],
+    ];
+    for (const [method, path, body] of requests) {
+      const res = await bidderB.request(method, path, body);
+      const text = await res.clone().text();
+      for (const secret of secrets) assert.ok(!text.includes(secret), `${when}: ${method} ${path} leaks "${secret}"`);
+      await assertError(res, 403, 'FORBIDDEN');
+    }
+    await probe(when);
+  };
+  await probeContract('active contract');
+  // Even the winner is not told that the Producer had ranked the bids: that ranking holds B's price.
+  const winnersView = await (await bidderA.request('GET', `/api/contracts/${contractId}`)).text();
+  for (const secret of ['60000', 'Bidder B', 'ecommendation']) assert.ok(!winnersView.includes(secret), `the winner sees "${secret}"`);
+
+  const { submission } = await submitProof(bidderA, contractId);
+  await probeContract('proof submitted', submission!.photos[0].id);
+  await verify(producer, contractId);
+  await probeContract('verified', submission!.photos[0].id);
 
   // The loser is told, without the winner's name or price.
   const { notifications } = await (await bidderB.request('GET', '/api/notifications')).json();
@@ -147,13 +175,8 @@ test('only the owner reads an order\'s bids, cheapest first, with each bidder\'s
   // The veteran has one verified job, with a review.
   const past = await postOrder(producer);
   const contractId = await acceptBid(producer, past.id, await postBid(veteran, past.id, 8000));
-  verifyDirectly(contractId);
-  getDb()
-    .prepare(
-      `INSERT INTO reviews (id, contract_id, producer_id, contractor_id, rating, body, created_at)
-       SELECT 'review-1', id, producer_id, contractor_id, 4, 'Good', 0 FROM contracts WHERE id = ?`,
-    )
-    .run(contractId);
+  await submitProof(veteran, contractId);
+  await verify(producer, contractId, { rating: 4 });
 
   const order = await postOrder(producer);
   await postBid(newcomer, order.id, 9000);

@@ -95,7 +95,7 @@ export const ProducerDashboard = () => {
 
 const OrderCard = ({ order }: { order: WorkOrderForOwner }) => (
   <Link
-    to={`/producer/orders/${order.id}`}
+    to={order.contractId ? `/contracts/${order.contractId}` : `/producer/orders/${order.id}`}
     className="flex flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 sm:flex-row"
   >
     <OrderImage order={order} className="sm:aspect-auto sm:w-56 sm:shrink-0" />
@@ -114,7 +114,7 @@ const OrderCard = ({ order }: { order: WorkOrderForOwner }) => (
           {order.bidCount === 0 ? 'No bids' : `${order.bidCount} sealed ${order.bidCount === 1 ? 'bid' : 'bids'}`}
         </span>
         <span className="flex items-center font-medium text-emerald-700">
-          View <ChevronRight className="h-4 w-4" />
+          {order.contractId ? 'Open contract' : 'View'} <ChevronRight className="h-4 w-4" />
         </span>
       </div>
     </div>

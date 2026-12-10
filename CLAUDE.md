@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `docs/ARCHITECTURE_AND_PLAN.md` is the approved source of truth (approved 2026-12-09). It holds the audit, architecture, data model and state machines, API contract, and the 6-slice build plan. Work slice by slice. Each slice ends with `npm run lint`, `npm run build`, `npm test` and manual checks, then stops for user verification and commit.
 
-**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ✅ Slice 2 (orders, images, sealed bids, expiry) · ✅ Slice 3 (accept, contracts, notifications) · ✅ Slice 4 (AI ranking) · ⏳ Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
+**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ✅ Slice 2 (orders, images, sealed bids, expiry) · ✅ Slice 3 (accept, contracts, notifications) · ✅ Slice 4 (AI ranking) · ✅ Slice 5 (contract workspace) · ⏳ Slice 6 (legal polish, hardening, deploy).
 
 ## Commands
 
@@ -32,7 +32,7 @@ npm run seed         # Wipe + load demo data (server/scripts/seed.ts → server/
 npm run reset-password -- <email> [newPassword]   # No email on a LAN; random password printed if omitted; revokes the user's sessions
 ```
 
-The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/helpers.ts`: `startTestApp()` (in-memory DB + temp uploads folder; offline scoring unless passed a fake `gemini`, so tests never use a real key), the cookie-jar `Client`, `registerUser`, `postOrder`, `postBid`, `acceptBid`, `makeOverdue`, and `verifyDirectly` (a stand-in until Slice 5's verify exists).
+The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/helpers.ts`: `startTestApp()` (in-memory DB + temp uploads folder; offline scoring unless passed a fake `gemini`, so tests never use a real key), the cookie-jar `Client`, `registerUser`, `postOrder`, `postBid`, `acceptBid`, `startJob` (all three at once: an active contract), `submitProof`, `verify` and `makeOverdue`.
 
 The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`, `DATA_DIR` (default `./data`, gitignored, holds `agribids.db`, `uploads/`, `backups/`), `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DEMO_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`. It is validated with zod in `server/config.ts`.
 
@@ -56,7 +56,14 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - **Bids are sealed.** Owner and bidder get different DTOs (`WorkOrderForOwner` / `WorkOrderForBidder`), built field by field with no row spreading. A bidder never sees another bidder's data, nor how many bids there are. `bids.test.ts` probes every endpoint for leaks: add new bidder-visible endpoints to it.
   - **Lazy expiry:** `expireOverdueOrders(db, now)` opens its own transaction, so call it *before* `runInImmediateTransaction`, never inside. Otherwise a 409 thrown later would roll the expiry back. Every order/bid read and write calls it; a 30 s throttled middleware covers the rest.
   - Conflicts are 409 `DUPLICATE_BID`, `BIDDING_CLOSED` (deadline passed), `ORDER_NOT_OPEN` (assigned, closed, cancelled) or `BID_NOT_ACCEPTABLE`.
-- **Accept & contracts (Slice 3):** `POST /api/work-orders/:id/accept` `{ bidId, termsVersion }` runs `acceptBid` in `server/services/contracts.ts`. One transaction decides every bid, assigns the order, creates the contract (linking the order's latest `ai_recommendation_id`, or NULL), records the Terms and notifies the bidders. `GET /api/contracts?tab=active|archived` and `GET /api/contracts/:id` are for the two parties only and have no role gate.
+- **Accept & contracts (Slice 3):** `POST /api/work-orders/:id/accept` `{ bidId, termsVersion }` runs `acceptBid` in `server/services/contracts.ts`. One transaction decides every bid, assigns the order, creates the contract (linking the order's latest `ai_recommendation_id`, or NULL), records the Terms and notifies the bidders. `GET /api/contracts?tab=active|archived` and everything under `/api/contracts/:id` are for the two parties only.
+- **Contract workspace (Slice 5):** `server/services/{submissions,verification,comments}.ts`, routes in `server/routes/contracts.ts`. Use `findContractOrThrow` (404) and `assertContractParty` (403) from `services/contracts.ts`.
+  - `POST /:id/submission` (its Contractor, `active` only, once): multipart `photos` (1–5) + `note`. `assertCanSubmitProof` runs before multer and again inside the transaction, because the contract can change during the upload.
+  - `POST /:id/verify` (its Producer, once, final): `{ outcome, rating, review, expectedStatus? }`. **The only route that takes an outcome; never give Contractors one.** From `active`, only `not_done` (no-show). `expectedStatus` is the status the Producer was looking at: if proof arrived meanwhile, the answer is 409 `CONTRACT_CHANGED`.
+  - `GET|POST /:id/comments`: both parties in **every** status, including after `verified`.
+  - `GET /:id/photos/:photoId`: sent with `Cache-Control: private, no-cache`, so a shared browser never shows a cached proof to the next user.
+  - Never put `ai_recommendation_id` in a contract response: that ranking holds the losing bids.
+  - `GET /api/users/:id/reputation` (any Producer, or oneself) has no screen yet. Reputation is always read live from verified contracts, so a verdict reaches the next AI ranking by itself.
 - **AI ranking (Slice 4):** `POST /api/work-orders/:id/ai-ranking` (order owner, order open, ≥ 1 pending bid) runs `rankBidsForOrder` in `server/services/ranking/`. Advice only: it never accepts a bid.
   - `score.ts` is pure and always runs; it alone decides scores and order. Weights are `RANKING_WEIGHTS` in `shared/constants.ts`. Not Done jobs earn no experience points.
   - `gemini.ts` runs only if `GEMINI_API_KEY` is set (8 s limit). It may recommend a different bid and explain, but not change scores. Any failure returns `null` and the result is `source: 'deterministic'`. The fallback must never fail the request.
@@ -64,9 +71,11 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - The Gemini call is made outside any transaction; the order is re-checked as open when the result is saved to `ai_recommendations`.
   - `@google/genai` is imported dynamically, on the server only. Don't send `temperature` or a thinking budget: newer Gemini models deprecate them. Model names get retired, so check Google's deprecations page if Gemini stops answering.
 - **Notifications (Slice 3):** `server/services/notifications.ts`, routes `/api/notifications` (`/unread-count`, `/:id/read`, `/read-all`), always scoped to `req.user.id`.
-  - Call `notify(db, ...)` inside the event's own transaction. Link targets come from `links`; contract notifications point to tabs until Slice 5 adds `/contracts/:id`.
+  - Call `notify(db, ...)` inside the event's own transaction. Link targets come from `links`. `links.contract(id)` is for the contract's two parties only; losing bidders get a tab.
   - Bids are sealed here too: a losing bidder's text must never name the winner or an amount.
-- **Uploads:** `server/middleware/upload.ts`. Multer keeps the file in memory (1 image, 5 MB). `saveImage()` checks the magic bytes (JPEG/PNG/WebP; never trust the client's MIME type or file name) and writes `DATA_DIR/uploads/<folder>/<uuid>.<ext>` only after the rest of the request is valid; call `removeImage()` if the DB write then fails. Put `requireRole` before `imageUpload`.
+- **Uploads:** `server/middleware/upload.ts`. Multer keeps files in memory (`imageUpload`: 1 image; `imagesUpload`: several; 5 MB each). `saveImage()` / `saveImages()` (all or none) check the magic bytes (JPEG/PNG/WebP; never trust the client's MIME type or file name) and write `DATA_DIR/uploads/<folder>/<uuid>.<ext>` only after the rest of the request is valid; call `removeImage()` / `removeImages()` if the DB write then fails. Put permission checks before the upload middleware.
+  - Send stored files with `sendUpload()` (`server/utils/sendUpload.ts`): it sets `nosniff` and the CSP that stops seeded SVGs running scripts.
+  - The browser shrinks photos over 4 MB or 2048 px first (`prepareImage` in `src/utils/prepareImage.ts`). Use it in every photo picker.
   - `GET /media/orders/:file` (signed-in users) serves order photos and the seeded SVGs. An order without a photo has `image_path = NULL`, and the UI draws a crop tile.
 - **Legal:** `shared/legal.ts` holds the versioned Producer / Bidder T&C text (`v1`). Changing the wording means bumping the version. Each action that needs consent takes the client's `termsVersion`, checks it with `assertCurrentTermsVersion(role, v)`, and inserts `recordAcceptance(...)` in the same transaction (`server/services/legal.ts`). The policy key is always derived from the role.
 - **Frontend:**
@@ -74,9 +83,9 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - `src/context/AuthContext.tsx` bootstraps from `GET /api/auth/me`. Its `homePathFor(user)` returns `/producer` or `/marketplace`.
   - `src/context/NotificationsContext.tsx` polls every 15 s: the unread count, plus `AuthContext.refresh()`, which is how a winner's Contractor badge appears. Call `refreshUnread()` after marking anything read. `AuthContext` ignores a refresh that started before a login or logout.
   - `usePolling(load)` (`src/hooks/usePolling.ts`) loads now, every 20 s and on focus. `load` must be wrapped in `useCallback`.
-  - Pages: `ProducerDashboard`, `CreateWorkOrder`, `ProducerOrderDetail`, `Marketplace`, `MyBids`, `Notifications`. Tabs live in the URL (`useTab`). Order pieces are in `src/components/orders/`, including `AiAssistPanel` (its ranking is component state, so a reload clears it). `TermsConsent` yields the accepted `termsVersion`; remount it (change its `key`) after `TERMS_VERSION_MISMATCH`.
-  - Placeholders to replace in Slice 5: the read-only contract line in `MyBids`, and `ContractCard`'s link (it opens the order page).
-- **Still to come (see plan):** proof photo uploads (Slice 5), and a login rate limit + sliding sessions (Slice 6).
+  - Pages: `ProducerDashboard`, `CreateWorkOrder`, `ProducerOrderDetail`, `Marketplace`, `MyBids`, `ContractWorkspace` (`/contracts/:id`, both roles; its pieces are in `src/components/contracts/`), `Notifications`. Tabs live in the URL (`useTab`). Order pieces are in `src/components/orders/`, including `AiAssistPanel` (its ranking is component state, so a reload clears it). `TermsConsent` yields the accepted `termsVersion`; remount it (change its `key`) after `TERMS_VERSION_MISMATCH`.
+  - The app runs on plain HTTP on the LAN, where browsers disable secure-context APIs: don't use `crypto.randomUUID`, `navigator.clipboard` or the like in client code.
+- **Still to come (see plan):** a login rate limit + sliding sessions (Slice 6).
 
 ## Notes
 
@@ -87,7 +96,8 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
 
 - UI primitives live in `src/components/ui/` (Button, Input, Modal). Combine class names with `cn()` from `src/utils/cn.ts` (clsx + tailwind-merge).
 - Use `react-hot-toast` for user feedback and `lucide-react` for icons.
-- Limits and option lists used by both sides (crops, states, image and bid limits) are in `shared/constants.ts`.
+- Limits and option lists used by both sides (crops, states, image and bid limits, outcome labels) are in `shared/constants.ts`.
+- Zod text helpers (`requiredText`, `optionalText`) are in `server/utils/validation.ts`.
 - Server code imports with explicit `.ts` extensions (ESM + tsx).
 - Money is stored as INTEGER rupees, times as INTEGER epoch ms, and IDs as TEXT UUIDs.
 - State transitions are guarded `UPDATE ... WHERE status = ?` statements inside `runInImmediateTransaction`. If `changes !== 1`, the route returns a 409 `ApiError`, which must reach the UI toast.

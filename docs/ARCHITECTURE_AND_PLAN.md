@@ -176,9 +176,9 @@ Bid:        pending ──▶ accepted   (the chosen bid)
             pending ──▶ expired    (order expired)
 Contract:   (created on accept) active ──contractor submit (note + 1–5 photos)──▶ submitted_for_review
             submitted_for_review ──producer verify {outcome, rating, review}──▶ verified   [final]
-            active ──producer "Mark Not Done (No-Show / Incomplete)" {rating, review, confirm}──▶ verified(not_done)   [final]
+            active ──producer "Mark Not Done (No-Show / Incomplete)" {rating, review}──▶ verified(not_done)   [final]
 ```
-**No-show escape hatch:** from `active` the Producer may verify, but only with `outcome='not_done'`. This needs rating, review and `confirm: true`. It closes the order, notifies the contractor, and counts in reputation like any other Not Done. No `completion_submissions` row is created, so the contract shows "No proof submitted". Producers cannot pick Done or Half Done without a submission.
+**No-show escape hatch:** from `active` the Producer may verify, but only with `outcome='not_done'`. This needs a rating and a review. It closes the order, notifies the contractor, and counts in reputation like any other Not Done. No `completion_submissions` row is created, so the contract shows "No proof submitted". Producers cannot pick Done or Half Done without a submission.
 
 **Atomic accept** (`services/contracts.ts acceptBid`, one IMMEDIATE transaction from step 2):
 1. Run lazy expiry, in its own transaction, so that a 409 below does not roll it back.
@@ -196,8 +196,8 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
 **Lazy expiry** (`services/expiry.ts`): a throttled middleware (at most every 30 s) plus an explicit call before the place-bid and accept transactions. It sets `open` orders past `bidding_closes_at` to `expired`, sets their `pending` bids to `expired`, and notifies the producer and bidders.
 
 **Verify** (one transaction):
-- Requires `status='submitted_for_review'` and the caller to be the producer.
-- Body is `{outcome, rating 1–5, review text}`.
+- Requires the caller to be the producer, and `status='submitted_for_review'` (or `active`, for `not_done` only).
+- Body is `{outcome, rating 1–5, review text, expectedStatus?}`. `expectedStatus` is the status the Producer was looking at. If it has changed, the answer is 409 `CONTRACT_CHANGED`.
 - Sets contract `verified` + outcome, inserts the review, sets the order to `closed`, and notifies the contractor.
 - Contractors have **no** route that accepts an `outcome`.
 
@@ -239,7 +239,7 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
 | POST `/api/contracts/:id/submission` | **contractor only**, status active | multipart note + 1–5 photos → `submitted_for_review`; notifies producer |
 | GET `/api/contracts/:id/photos/:photoId` | contract parties | streams the file |
 | GET/POST `/api/contracts/:id/comments` | contract parties, **any status incl. verified** | notifies the other party |
-| POST `/api/contracts/:id/verify` | **producer of contract only**; status `submitted_for_review` (any outcome) or `active` (only `not_done` + `confirm:true`) | `{outcome, rating, review, confirm?}` → verified + order closed |
+| POST `/api/contracts/:id/verify` | **producer of contract only**; status `submitted_for_review` (any outcome) or `active` (only `not_done`) | `{outcome, rating, review, expectedStatus?}` → verified + order closed |
 | GET `/api/users/:id/reputation` | producers, or self | counts by outcome, avg rating, recent reviews |
 | GET `/api/notifications` · `/unread-count` · POST `/:id/read` · `/read-all` | own only | |
 | GET `/api/health` | public | |
@@ -349,9 +349,17 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
   - A third user gets 403 on the photo URL.
   - The next AI ranking reflects the new review.
   - Tests cover transitions and forbidden transitions.
+- **Done (2026-12-10).** Deviations from this plan:
+  - `confirm: true` became the optional `expectedStatus`. Without it, a no-show verdict being written while proof arrives would be final before the Producer had seen the proof.
+  - A no-show before the harvest window ends gets a warning in the form, but is allowed.
+  - Reviews are limited to 1,000 characters.
+  - Proof photos are sent `no-cache`, unlike order photos, so a shared browser cannot show them to the next user.
+  - The browser shrinks large photos before upload. This drops their embedded time and location.
+  - `GET /api/users/:id/reputation` has no screen yet.
+  - The liability summary on the contract page, planned for Slice 6, landed here.
 
 **Day 5, Slice 6: Legal polish, hardening, deploy, demo**
-- `/terms/:policy` pages; a liability summary on the contract page; T&C re-acceptance at post, bid and accept is confirmed to be recorded.
+- `/terms/:policy` pages; ~~a liability summary on the contract page~~ (done in Slice 5); T&C re-acceptance at post, bid and accept is confirmed to be recorded.
 - Login rate limit, upload validation, a React error boundary, and empty/loading states.
 - `docs/DEPLOY.md`, `start.bat`, backup, and a reboot test on the laptop.
 - Update `CLAUDE.md` and `README`; rehearse the demo script end to end over LAN.

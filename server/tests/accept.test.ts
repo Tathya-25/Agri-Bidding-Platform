@@ -18,7 +18,8 @@ import {
   registerUser,
   startTestApp,
   statusOf,
-  verifyDirectly,
+  submitProof,
+  verify,
   type TestApp,
 } from './helpers.ts';
 
@@ -232,7 +233,9 @@ test('contracts are listed for, and readable by, their two parties only', async 
   // An active contract's order is in neither of the Producer's order tabs.
   assert.deepEqual((await getJson<MyOrdersResponse>(p, '/api/work-orders/mine?tab=archived')).orders, []);
 
-  verifyDirectly(contractId);
+  await submitProof(c, contractId);
+  assert.deepEqual((await list(p, 'active')).contracts.map((x) => x.status), ['submitted_for_review']);
+  await verify(p, contractId);
   assert.deepEqual((await list(p, 'active')).contracts, []);
   const archived = await list(c, 'archived');
   assert.deepEqual(archived.contracts.map((x) => [x.id, x.verificationOutcome]), [[contractId, 'done']]);

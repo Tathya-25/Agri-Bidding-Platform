@@ -243,7 +243,7 @@ export function seedDemoData(db: Db, { uploadsDir, passwordHash, now = Date.now(
     });
     comment(maizeContract, sunita, 'Field access is from the canal road side; the main gate is narrow.', now - 40 * HOUR);
     comment(maizeContract, harpreet, 'Noted. Machine will arrive the morning of day 1 of the window.', now - 38 * HOUR);
-    notify(harpreet, 'bid_accepted', 'Bid accepted: you are now the Contractor', 'Sunita Devi accepted your bid for Maize harvesting – 15 acres.', links.approvedBids, now - 2 * DAY, true);
+    notify(harpreet, 'bid_accepted', 'Bid accepted: you are now the Contractor', 'Sunita Devi accepted your bid for Maize harvesting – 15 acres.', links.contract(maizeContract), now - 2 * DAY, true);
     notify(vikram, 'bid_rejected', 'Bid not selected', 'Another bid was accepted for Maize harvesting – 15 acres.', links.archivedBids, now - 2 * DAY);
 
     // ---- submitted_for_review contract (Rajesh → Karan) with proof photo ----
@@ -262,7 +262,7 @@ export function seedDemoData(db: Db, { uploadsDir, passwordHash, now = Date.now(
     submission(cottonContract, karan, 'All 20 acres cleared and stalks shredded. Photos taken from the east boundary.', now - 6 * HOUR, 'Samrala, Ludhiana');
     comment(cottonContract, karan, 'Work finished this morning, proof photos uploaded.', now - 6 * HOUR);
     comment(cottonContract, rajesh, 'Thanks, I will check the field this evening.', now - 5 * HOUR);
-    notify(rajesh, 'submission', 'Proof submitted for review', 'Karan Singh submitted completion proof for Cotton stalk clearing & harvest – 20 acres.', links.producerContracts, now - 6 * HOUR);
+    notify(rajesh, 'submission', 'Proof submitted for review', 'Karan Singh submitted completion proof for Cotton stalk clearing & harvest – 20 acres.', links.contract(cottonContract), now - 6 * HOUR);
     notify(rajesh, 'bid_placed', 'New bid received', 'Vikram Yadav placed a bid on Wheat harvesting – 25 acres.', links.producerOrder(wheat), now - 6 * HOUR);
     notify(sunita, 'bid_placed', 'New bid received', 'Vikram Yadav placed a bid on Paddy (PR-126) harvesting – 18 acres.', links.producerOrder(paddy), now - 10 * HOUR);
 
@@ -309,7 +309,7 @@ export function seedDemoData(db: Db, { uploadsDir, passwordHash, now = Date.now(
       });
       if (h.proofNote && submittedAt) submission(contractId, h.contractorId, h.proofNote, submittedAt, `${h.village}, ${h.district}`);
       review(contractId, h.producerId, h.contractorId, h.rating, h.reviewText, verifiedAt);
-      notify(h.contractorId, 'verified', 'Work verified', `Your work on ${h.title} was verified.`, links.archivedBids, verifiedAt, true);
+      notify(h.contractorId, 'verified', 'Work verified', `Your work on ${h.title} was verified.`, links.contract(contractId), verifiedAt, true);
     }
 
     // ---- expired order (deadline passed with no acceptance) ----

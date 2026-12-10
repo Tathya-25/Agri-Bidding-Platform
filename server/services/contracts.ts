@@ -6,9 +6,14 @@ import type { UserRow } from './auth.ts';
 import { expireOverdueOrders } from './expiry.ts';
 import { assertCurrentTermsVersion, recordAcceptance } from './legal.ts';
 import { links, notify } from './notifications.ts';
+import { getProof } from './submissions.ts';
+import { getReview } from './verification.ts';
 import { assertOrderOwner, findOrderOrThrow, ORDER_COLUMNS, toWorkOrderBase, type OrderRow } from './workOrders.ts';
+import { PLATFORM_LIABILITY_SUMMARY } from '../../shared/legal.ts';
 import type {
   BidStatus,
+  ContractDetail,
+  ContractParty,
   ContractsResponse,
   ContractStatus,
   ContractSummary,
@@ -90,7 +95,7 @@ export function acceptBid(db: Db, input: AcceptBidInput, producer: UserRow, clie
       type: 'bid_accepted',
       title: 'Bid accepted: you are now the Contractor',
       body: `${producer.display_name} accepted your bid for ${order.title}.`,
-      link: links.approvedBids,
+      link: links.contract(contractId),
       now,
     });
     for (const loser of losers) {
@@ -104,7 +109,38 @@ export function acceptBid(db: Db, input: AcceptBidInput, producer: UserRow, clie
       });
     }
   });
-  return getContract(db, contractId, producer);
+  return getContractSummary(db, contractId);
+}
+
+// ---- Guards ----
+
+export interface ContractGuardRow {
+  id: string;
+  work_order_id: string;
+  producer_id: string;
+  contractor_id: string;
+  status: ContractStatus;
+  /** The work order's title, for notifications. */
+  title: string;
+}
+
+/** 404 for an unknown contract. */
+export function findContractOrThrow(db: Db, contractId: string): ContractGuardRow {
+  const row = db
+    .prepare(
+      `SELECT c.id, c.work_order_id, c.producer_id, c.contractor_id, c.status, w.title
+         FROM contracts c JOIN work_orders w ON w.id = c.work_order_id WHERE c.id = ?`,
+    )
+    .get(contractId) as unknown as ContractGuardRow | undefined;
+  if (!row) throw new ApiError(404, 'CONTRACT_NOT_FOUND', 'This contract does not exist.');
+  return row;
+}
+
+/** 403 unless the user is one of the contract's two parties. Returns which one. */
+export function assertContractParty(contract: ContractGuardRow, user: Pick<UserRow, 'id'>): ContractParty {
+  if (contract.producer_id === user.id) return 'producer';
+  if (contract.contractor_id === user.id) return 'contractor';
+  throw new ApiError(403, 'FORBIDDEN', 'Only the Producer and the Contractor can see this contract.');
 }
 
 // ---- Reads: the contract's Producer and Contractor only ----
@@ -113,6 +149,7 @@ type ContractRow = OrderRow & {
   contract_id: string;
   contract_status: ContractStatus;
   contract_created_at: number;
+  contract_verified_at: number | null;
   contractor_id: string;
   contractor_name: string;
   contractor_org: string | null;
@@ -123,7 +160,8 @@ type ContractRow = OrderRow & {
 
 const SELECT_CONTRACT = `
   SELECT ${ORDER_COLUMNS},
-         c.id AS contract_id, c.status AS contract_status, c.created_at AS contract_created_at, c.contractor_id,
+         c.id AS contract_id, c.status AS contract_status, c.created_at AS contract_created_at,
+         c.verified_at AS contract_verified_at, c.contractor_id,
          u.display_name AS contractor_name, u.org_name AS contractor_org,
          c.agreed_amount_inr, c.verification_outcome, r.rating
     FROM contracts c
@@ -132,6 +170,7 @@ const SELECT_CONTRACT = `
     JOIN users u ON u.id = c.contractor_id
     LEFT JOIN reviews r ON r.contract_id = c.id`;
 
+// Never add ai_recommendation_id: that ranking names every bidder and price, and bids are sealed.
 function toContractSummary(row: ContractRow): ContractSummary {
   return {
     id: row.contract_id,
@@ -166,11 +205,25 @@ export function listContracts(db: Db, user: Pick<UserRow, 'id'>, tab: ContractTa
   return { contracts: rows.map(toContractSummary), counts: { active: counts.active, archived: counts.archived } };
 }
 
-export function getContract(db: Db, contractId: string, viewer: Pick<UserRow, 'id'>): ContractSummary {
-  const row = db.prepare(`${SELECT_CONTRACT} WHERE c.id = ?`).get(contractId) as unknown as ContractRow | undefined;
-  if (!row) throw new ApiError(404, 'CONTRACT_NOT_FOUND', 'This contract does not exist.');
-  if (row.producer_id !== viewer.id && row.contractor_id !== viewer.id) {
-    throw new ApiError(403, 'FORBIDDEN', 'Only the Producer and the Contractor can see this contract.');
-  }
-  return toContractSummary(row);
+/** Not access-checked: the caller has made sure the viewer is a party to the contract. */
+function findContractRow(db: Db, contractId: string): ContractRow {
+  return db.prepare(`${SELECT_CONTRACT} WHERE c.id = ?`).get(contractId) as unknown as ContractRow;
+}
+
+/** Not access-checked: the caller has made sure the viewer is a party to the contract. */
+function getContractSummary(db: Db, contractId: string): ContractSummary {
+  return toContractSummary(findContractRow(db, contractId));
+}
+
+export function getContractDetail(db: Db, contractId: string, viewer: Pick<UserRow, 'id'>): ContractDetail {
+  const party = assertContractParty(findContractOrThrow(db, contractId), viewer);
+  const row = findContractRow(db, contractId);
+  return {
+    ...toContractSummary(row),
+    viewer: party,
+    verifiedAt: row.contract_verified_at,
+    submission: getProof(db, contractId),
+    review: getReview(db, contractId),
+    liabilitySummary: PLATFORM_LIABILITY_SUMMARY,
+  };
 }

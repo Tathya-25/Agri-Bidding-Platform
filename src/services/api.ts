@@ -7,6 +7,8 @@ import type {
   AiRanking,
   ApiErrorBody,
   BidForOwner,
+  ContractComment,
+  ContractDetail,
   ContractsResponse,
   ContractSummary,
   ContractTab,
@@ -24,6 +26,7 @@ import type {
   ProducerOrderTab,
   RegisterRequest,
   UnreadCountResponse,
+  VerifyContractRequest,
   WorkOrderDetail,
   WorkOrderForBidder,
   WorkOrderForOwner,
@@ -137,6 +140,17 @@ export const bidsApi = {
 export const contractsApi = {
   /** The user's contracts, as Producer or as Contractor. */
   list: (tab: ContractTab) => request<ContractsResponse>('GET', `/contracts?tab=${tab}`),
+  // The rest is for the contract's two parties only.
+  get: (id: string) => request<{ contract: ContractDetail }>('GET', `/contracts/${encodeURIComponent(id)}`),
+  /** Its Contractor only, once. Multipart form: `photos` (1–5 files) and an optional `note`. */
+  submitProof: (id: string, form: FormData) =>
+    request<{ contract: ContractDetail }>('POST', `/contracts/${encodeURIComponent(id)}/submission`, form),
+  /** Its Producer only, once. */
+  verify: (id: string, body: VerifyContractRequest) =>
+    request<{ contract: ContractDetail }>('POST', `/contracts/${encodeURIComponent(id)}/verify`, body),
+  comments: (id: string) => request<{ comments: ContractComment[] }>('GET', `/contracts/${encodeURIComponent(id)}/comments`),
+  addComment: (id: string, body: string) =>
+    request<{ comment: ContractComment }>('POST', `/contracts/${encodeURIComponent(id)}/comments`, { body }),
 };
 
 /** The user's own notifications. */

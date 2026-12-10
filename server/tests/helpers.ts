@@ -11,7 +11,7 @@ import { closeDb, getDb, initDb } from '../db/connection.ts';
 import { migrate } from '../db/migrate.ts';
 import { SESSION_COOKIE } from '../middleware/auth.ts';
 import { CURRENT_TERMS_VERSIONS } from '../../shared/legal.ts';
-import type { MeResponse, RegisterRequest, WorkOrderForOwner } from '../../shared/types.ts';
+import type { ContractDetail, MeResponse, RegisterRequest, VerifyContractRequest, WorkOrderForOwner } from '../../shared/types.ts';
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -166,15 +166,48 @@ export async function acceptBid(producer: Client, orderId: string, bidId: string
   return (await res.json()).contract.id;
 }
 
-/** Stands in for Slice 5's verify: the work is Done, the contract verified and the order closed. */
-export function verifyDirectly(contractId: string): void {
-  const db = getDb();
-  db.prepare(`UPDATE contracts SET status = 'verified', verification_outcome = 'done', verified_at = ? WHERE id = ?`).run(Date.now(), contractId);
-  db.prepare(`UPDATE work_orders SET status = 'closed' WHERE id = (SELECT work_order_id FROM contracts WHERE id = ?)`).run(contractId);
+export interface Job {
+  orderId: string;
+  contractId: string;
+}
+
+/** An order posted, bid on and accepted: an active contract. */
+export async function startJob(producer: Client, contractor: Client, opts: { title?: string; amountInr?: number } = {}): Promise<Job> {
+  const order = await postOrder(producer, { title: opts.title });
+  const bidId = await postBid(contractor, order.id, opts.amountInr ?? 20000);
+  return { orderId: order.id, contractId: await acceptBid(producer, order.id, bidId) };
+}
+
+/** A proof-of-completion multipart form. */
+export function proofForm(photos: File[], note?: string): FormData {
+  const form = new FormData();
+  if (note !== undefined) form.append('note', note);
+  for (const photo of photos) form.append('photos', photo);
+  return form;
+}
+
+export const jpegs = (count: number) => Array.from({ length: count }, (_, i) => imageFile(IMAGE_BYTES.jpeg, 'image/jpeg', `${i}.jpg`));
+
+/** The Contractor submits proof: one photo, unless told otherwise. */
+export async function submitProof(contractor: Client, contractId: string, form = proofForm(jpegs(1))): Promise<ContractDetail> {
+  const res = await contractor.request('POST', `/api/contracts/${contractId}/submission`, form);
+  assert.equal(res.status, 201, await res.clone().text());
+  return (await res.json()).contract;
+}
+
+export function verifyBody(overrides: Partial<Record<keyof VerifyContractRequest, unknown>> = {}) {
+  return { outcome: 'done', rating: 5, review: 'Good work, on time.', ...overrides };
+}
+
+/** The Producer gives the verdict. */
+export async function verify(producer: Client, contractId: string, overrides: Partial<VerifyContractRequest> = {}): Promise<ContractDetail> {
+  const res = await producer.request('POST', `/api/contracts/${contractId}/verify`, verifyBody(overrides));
+  assert.equal(res.status, 200, await res.clone().text());
+  return (await res.json()).contract;
 }
 
 /** Status of one row, straight from the database. */
-export function statusOf(table: 'work_orders' | 'bids', id: string): string {
+export function statusOf(table: 'work_orders' | 'bids' | 'contracts', id: string): string {
   return (getDb().prepare(`SELECT status FROM ${table} WHERE id = ?`).get(id) as { status: string }).status;
 }
 

@@ -114,9 +114,9 @@ const AcceptedBanner = ({ order, bid }: { order: WorkOrderForOwner; bid: BidForO
         <span className="font-bold">{bid.bidder.displayName}</span> is the Contractor, for {formatInr(bid.amountInr)}.
       </span>
     </p>
-    {order.status === 'assigned' && (
-      <Link to="/producer?tab=contracts" className="text-sm font-semibold text-sky-800 underline underline-offset-2 hover:text-sky-950">
-        Active contracts
+    {order.contractId && (
+      <Link to={`/contracts/${order.contractId}`} className="text-sm font-semibold text-sky-800 underline underline-offset-2 hover:text-sky-950">
+        Open contract
       </Link>
     )}
   </div>
