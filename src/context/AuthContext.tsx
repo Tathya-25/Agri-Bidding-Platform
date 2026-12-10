@@ -1,150 +1,88 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { auth } from '../config/firebase';
-import { getUserProfile, logoutUser, checkAndSeedDatabase } from '../services/api';
-import { UserProfile, Role } from '../types';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { ApiError, authApi } from '../services/api';
+import type { LoginRequest, MeResponse, PublicUser, RegisterRequest, TermsVersions } from '@/shared/types';
+
+// Session state comes only from the server (httpOnly cookie → GET /api/auth/me).
+// The role here is used for UI routing only; every permission is enforced server-side.
 
 interface AuthContextType {
-  user: FirebaseUser | null;
-  profile: UserProfile | null;
-  effectiveRole: Role | null;
+  user: PublicUser | null;
+  activeContractCount: number;
+  termsVersions: TermsVersions | null;
   loading: boolean;
-  devMode: boolean;
-  isDemoUser: boolean;
-  toggleDevModeRole: () => void;
-  refreshProfile: () => Promise<void>;
-  signInDemo: (role: Role) => Promise<void>;
-  signOut: () => Promise<void>;
+  login: (body: LoginRequest) => Promise<PublicUser>;
+  register: (body: RegisterRequest) => Promise<PublicUser>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthContextType>({
-  user: null,
-  profile: null,
-  effectiveRole: null,
-  loading: true,
-  devMode: false,
-  isDemoUser: false,
-  toggleDevModeRole: () => {},
-  refreshProfile: async () => {},
-  signInDemo: async () => {},
-  signOut: async () => {},
-});
+const AuthContext = createContext<AuthContextType | null>(null);
 
-export const useAuth = () => useContext(AuthContext);
+export function useAuth(): AuthContextType {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>.');
+  return ctx;
+}
+
+/** Where each role lands after signing in. */
+export function homePathFor(user: Pick<PublicUser, 'role'>): string {
+  return user.role === 'producer' ? '/producer' : '/marketplace';
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [devModeRole, setDevModeRole] = useState<Role | null>(null);
-  const [isDemoUser, setIsDemoUser] = useState(false);
 
-  const fetchProfile = async (uid: string) => {
+  const refresh = useCallback(async () => {
     try {
-      const p = await getUserProfile(uid);
-      setProfile(p);
-    } catch (error) {
-      console.error("Error fetching profile:", error);
+      setMe(await authApi.me());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setMe(null);
+      } else {
+        // Server unreachable etc.: keep whatever we had; pages surface their own errors.
+        console.error('Failed to load session', err);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      // If we are currently running a demo user session, do not override unless firebaseUser logs in
-      if (firebaseUser) {
-        setIsDemoUser(false);
-        setUser(firebaseUser);
-        await fetchProfile(firebaseUser.uid);
-      } else if (!isDemoUser) {
-        setUser(null);
-        setProfile(null);
-        setDevModeRole(null);
-      }
-      setLoading(false);
-    });
+    refresh().finally(() => setLoading(false));
+  }, [refresh]);
 
-    return unsubscribe;
-  }, [isDemoUser]);
+  const login = useCallback(async (body: LoginRequest) => {
+    const res = await authApi.login(body);
+    setMe(res);
+    return res.user;
+  }, []);
 
-  const toggleDevModeRole = () => {
-    const current = devModeRole || profile?.role || 'Customer';
-    const nextRole: Role = current === 'Customer' ? 'Bidder' : 'Customer';
-    setDevModeRole(nextRole);
-    if (isDemoUser && profile) {
-      setProfile({
-        ...profile,
-        role: nextRole
-      });
-    }
-  };
+  const register = useCallback(async (body: RegisterRequest) => {
+    const res = await authApi.register(body);
+    setMe(res);
+    return res.user;
+  }, []);
 
-  const refreshProfile = async () => {
-    if (user && !isDemoUser) {
-      await fetchProfile(user.uid);
-    }
-  };
-
-  const signInDemo = async (role: Role) => {
-    setIsDemoUser(true);
-    const mockUid = role === 'Customer' ? 'demo-customer-001' : 'demo-bidder-001';
-    const mockEmail = role === 'Customer' ? 'rajesh.farmer@agribids.demo' : 'karan.contractor@agribids.demo';
-    const mockName = role === 'Customer' ? 'Rajesh Patel (Farmer)' : 'Karan Singh (Agri Contractor)';
-
-    const mockFirebaseUser: Partial<FirebaseUser> = {
-      uid: mockUid,
-      email: mockEmail,
-      displayName: mockName,
-    };
-
-    const mockProfile: UserProfile = {
-      uid: mockUid,
-      email: mockEmail,
-      role: role,
-      displayName: mockName,
-      farmOrBusinessName: role === 'Customer' ? 'Patel Farms, Punjab' : 'Karan Agro Machinery Ltd.',
-      createdAt: Date.now(),
-    };
-
-    setUser(mockFirebaseUser as FirebaseUser);
-    setProfile(mockProfile);
-    setDevModeRole(role);
-    
-    // Seed mock data if open orders are empty
+  const logout = useCallback(async () => {
     try {
-      await checkAndSeedDatabase();
-    } catch (e) {
-      // Ignore if offline
+      await authApi.logout();
+    } finally {
+      setMe(null);
     }
-  };
+  }, []);
 
-  const signOut = async () => {
-    setIsDemoUser(false);
-    setUser(null);
-    setProfile(null);
-    setDevModeRole(null);
-    try {
-      await logoutUser();
-    } catch (e) {
-      // Ignore
-    }
-  };
-
-  const effectiveRole = devModeRole || profile?.role || null;
-
-  return (
-    <AuthContext.Provider value={{
-      user,
-      profile,
-      effectiveRole,
+  const value = useMemo<AuthContextType>(
+    () => ({
+      user: me?.user ?? null,
+      activeContractCount: me?.activeContractCount ?? 0,
+      termsVersions: me?.termsVersions ?? null,
       loading,
-      devMode: !!devModeRole,
-      isDemoUser,
-      toggleDevModeRole,
-      refreshProfile,
-      signInDemo,
-      signOut
-    }}>
-      {children}
-    </AuthContext.Provider>
+      login,
+      register,
+      logout,
+      refresh,
+    }),
+    [me, loading, login, register, logout, refresh],
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

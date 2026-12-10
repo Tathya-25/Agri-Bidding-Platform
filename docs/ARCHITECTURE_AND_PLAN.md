@@ -285,6 +285,13 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
   - Delete `RoleSelection`, the dev toggle, all Firebase files and the `firebase` dep.
   - Demo quick-login buttons appear only when `DEMO_MODE=true`.
 - Verify: register as each role (a `legal_acceptances` row exists); log in and out; a bidder cannot reach producer routes (API returns 403 even with a crafted request); tests for RBAC and auth pass.
+- **Done (2026-12-10).** Deviations from this plan:
+  - The full demo seed landed here, because the schema already existed.
+  - The CLI is `server/scripts/seed.ts`; the logic is in `server/db/seed.ts`.
+  - `CustomerDashboard` and `BidderMarketplace` became placeholder `ProducerHome` / `BidderHome` shells until Slice 2, which recovers their JSX from `eb66c2d`.
+  - `src/services/ai.ts` and `VITE_GEMINI_API_KEY` were deleted early.
+  - The RBAC 403 test uses a test-only probe route (`createApp({ extraApiRoutes })`) until Slice 2's real routes exist.
+  - The login rate limit stays in Slice 6.
 
 **Day 2, Slice 2: Work orders + images + sealed bids + expiry**
 - Server endpoints for orders and bids, multer uploads, and lazy expiry.
@@ -310,7 +317,7 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
 
 **Day 3 PM, Slice 4: AI-assisted ranking**
 - `score.ts` (pure, unit-tested), `gemini.ts` (timeout + JSON schema), the endpoint, and a producer "AI Assist" panel: ranked list, score breakdown, rationale, source badge ("Gemini" / "Offline scoring").
-- Delete `src/services/ai.ts` and `VITE_GEMINI_API_KEY`.
+- ~~Delete `src/services/ai.ts` and `VITE_GEMINI_API_KEY`.~~ Done early in Slice 1.
 - Verify: with no key the ranking still renders (deterministic); with a key the Gemini rationale shows; a bidder with "Not Done" history ranks below a cheaper-but-unproven one only when the weights say so (checked by unit test).
 
 **Day 4, Slice 5: Contract workspace (Option A)**

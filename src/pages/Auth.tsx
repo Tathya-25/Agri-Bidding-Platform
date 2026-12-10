@@ -1,228 +1,156 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams, Link, Navigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import {
-  loginWithEmail,
-  registerWithEmail,
-  loginWithGoogle,
-  resetPassword,
-  formatAuthError,
-  checkAndSeedDatabase,
-  getUserProfile,
-  AuthErrorInfo
-} from '../services/api';
-import { Role } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, Eye, EyeOff, FileText, Sparkles, Sprout, Tractor, Users } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { homePathFor, useAuth } from '../context/AuthContext';
+import { ApiError, authApi, errorMessage, legalApi } from '../services/api';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import {
-  Sprout,
-  Tractor,
-  Users,
-  Eye,
-  EyeOff,
-  AlertTriangle,
-  ExternalLink,
-  CheckCircle2,
-  Lock,
-  Mail,
-  User,
-  Building,
-  KeyRound,
-  Sparkles,
-  ArrowRight
-} from 'lucide-react';
-import toast from 'react-hot-toast';
+import { Modal } from '../components/ui/Modal';
+import { policyKeyForRole } from '@/shared/legal';
+import type { DemoAccount, LegalPolicy, PolicyKey, PublicUser, UserRole } from '@/shared/types';
+
+const ROLE_LABEL: Record<UserRole, string> = { producer: 'Producer', bidder: 'Bidder' };
+const MIN_PASSWORD = 8;
+
+const passwordInputClass =
+  'flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 pr-10 py-2 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-shadow';
 
 export const AuthPage = () => {
-  const { user, profile, loading, signInDemo } = useAuth();
+  const { user, loading, login, register } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Mode: 'signin' or 'signup'
-  const initialMode = searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>(initialMode);
+  const authMode: 'signin' | 'signup' = searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
+  const switchMode = (mode: 'signin' | 'signup') => setSearchParams({ mode });
 
-  // Common fields
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Sign-up specific fields
-  const [fullName, setFullName] = useState('');
-  const [businessName, setBusinessName] = useState('');
+  // Sign-up only
+  const [role, setRole] = useState<UserRole>('producer');
+  const [displayName, setDisplayName] = useState('');
+  const [orgName, setOrgName] = useState('');
+  const [phone, setPhone] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<Role>('Customer');
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [policies, setPolicies] = useState<Partial<Record<PolicyKey, LegalPolicy>>>({});
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [showTerms, setShowTerms] = useState(false);
 
-  // Forgot password modal
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [isResetting, setIsResetting] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
 
-  // Operation not allowed / Setup diagnostics state
-  const [authErrorBanner, setAuthErrorBanner] = useState<AuthErrorInfo | null>(null);
+  const policyKey = policyKeyForRole(role);
+  const policy = policies[policyKey];
 
-  // Synchronize URL query param when tab changes
+  // Demo quick-login only exists when the server runs with DEMO_MODE=true (404 otherwise).
   useEffect(() => {
-    const mode = searchParams.get('mode');
-    if (mode === 'signup' && authMode !== 'signup') {
-      setAuthMode('signup');
-    } else if (mode === 'signin' && authMode !== 'signin') {
-      setAuthMode('signin');
-    }
-  }, [searchParams]);
+    authApi
+      .demoAccounts()
+      .then((r) => setDemoAccounts(r.accounts))
+      .catch(() => setDemoAccounts([]));
+  }, []);
 
-  const switchMode = (mode: 'signin' | 'signup') => {
-    setAuthMode(mode);
-    setSearchParams({ mode });
-    setAuthErrorBanner(null);
-  };
+  // Load the Terms for the selected role: the version shown is the version accepted.
+  useEffect(() => {
+    if (authMode !== 'signup' || policies[policyKey]) return;
+    let cancelled = false;
+    setPolicyError(null);
+    legalApi
+      .get(policyKey)
+      .then((p) => !cancelled && setPolicies((prev) => ({ ...prev, [policyKey]: p })))
+      .catch((err) => !cancelled && setPolicyError(errorMessage(err, 'Could not load the Terms & Conditions.')));
+    return () => {
+      cancelled = true;
+    };
+  }, [authMode, policyKey, policies]);
 
   if (loading) return null;
+  if (user) return <Navigate to={homePathFor(user)} replace />;
 
-  if (user) {
-    if (!profile) {
-      return <Navigate to="/role-selection" replace />;
-    }
-    return <Navigate to={profile.role === 'Customer' ? '/customer-dashboard' : '/marketplace'} replace />;
-  }
+  const selectRole = (next: UserRole) => {
+    if (next === role) return;
+    setRole(next);
+    setAgreeTerms(false); // different Terms: must be accepted again
+  };
 
-  // Password validation helpers
-  const isPasswordLongEnough = password.length >= 6;
   const doPasswordsMatch = password.length > 0 && password === confirmPassword;
+  const canSignUp =
+    !isSubmitting && password.length >= MIN_PASSWORD && doPasswordsMatch && agreeTerms && !!policy && displayName.trim().length > 0;
 
-  // Handle standard email/password login
+  const welcome = (u: PublicUser, verb: string) => {
+    toast.success(`${verb}, ${u.displayName}!`);
+    navigate(homePathFor(u), { replace: true });
+  };
+
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast.error('Please enter both email and password.');
-      return;
-    }
-
     setIsSubmitting(true);
-    setAuthErrorBanner(null);
-
     try {
-      await loginWithEmail(email.trim(), password);
-      toast.success('Welcome back to AgriBids!');
-    } catch (err: any) {
-      const formatted = formatAuthError(err);
-      if (formatted.isOperationNotAllowed) {
-        setAuthErrorBanner(formatted);
-      } else {
-        toast.error(formatted.message);
-      }
+      welcome(await login({ email: email.trim(), password }), 'Welcome back');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Sign-in failed.'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Handle distinct registration with role & profile metadata
+  const handleDemoLogin = async (account: DemoAccount) => {
+    setIsSubmitting(true);
+    try {
+      welcome(await login({ email: account.email, password: account.password }), 'Welcome');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Demo sign-in failed. Has `npm run seed` been run?'));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast.error('Please fill in all required fields.');
-      return;
-    }
-
-    if (!isPasswordLongEnough) {
-      toast.error('Password must be at least 6 characters long.');
-      return;
-    }
-
-    if (!doPasswordsMatch) {
-      toast.error('Passwords do not match. Please re-check.');
-      return;
-    }
-
-    if (!agreeTerms) {
-      toast.error('Please accept the Terms of Service to create an account.');
-      return;
-    }
-
+    if (!policy) return;
     setIsSubmitting(true);
-    setAuthErrorBanner(null);
-
     try {
-      await registerWithEmail(
-        email.trim(),
+      const u = await register({
+        email: email.trim(),
         password,
-        selectedRole,
-        fullName.trim(),
-        businessName.trim()
-      );
-      
-      // Auto-seed sample open orders if first time
-      await checkAndSeedDatabase();
-      toast.success(`Account created as ${selectedRole}!`);
-      navigate(selectedRole === 'Customer' ? '/customer-dashboard' : '/marketplace');
-    } catch (err: any) {
-      const formatted = formatAuthError(err);
-      if (formatted.isOperationNotAllowed) {
-        setAuthErrorBanner(formatted);
-      } else {
-        toast.error(formatted.message);
+        role,
+        displayName: displayName.trim(),
+        orgName: orgName.trim() || undefined,
+        phone: phone.trim() || undefined,
+        termsVersion: policy.version,
+        acceptTerms: true,
+      });
+      welcome(u, `Account created as ${ROLE_LABEL[u.role]}. Welcome`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Registration failed.'));
+      // Terms changed on the server while this page was open: reload them and ask again.
+      if (err instanceof ApiError && err.code === 'TERMS_VERSION_MISMATCH') {
+        setPolicies({});
+        setAgreeTerms(false);
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Handle Google OAuth Sign-In (Works seamlessly without Email/Password requirement)
-  const handleGoogleSignIn = async () => {
-    setIsSubmitting(true);
-    setAuthErrorBanner(null);
-
-    try {
-      const googleUser = await loginWithGoogle();
-      const existingProfile = await getUserProfile(googleUser.uid);
-      
-      if (!existingProfile) {
-        toast.success('Signed in with Google! Please choose your role.');
-        navigate('/role-selection');
-      } else {
-        toast.success(`Welcome back, ${existingProfile.displayName || googleUser.displayName || 'User'}!`);
-        navigate(existingProfile.role === 'Customer' ? '/customer-dashboard' : '/marketplace');
-      }
-    } catch (err: any) {
-      const formatted = formatAuthError(err);
-      if (formatted.code !== 'auth/popup-closed-by-user') {
-        toast.error(formatted.message);
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // Handle Password Reset
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!forgotEmail) {
-      toast.error('Please enter your email address.');
-      return;
-    }
-
-    setIsResetting(true);
-    try {
-      await resetPassword(forgotEmail.trim());
-      toast.success('Password reset email sent! Check your inbox.');
-      setShowForgotModal(false);
-      setForgotEmail('');
-    } catch (err: any) {
-      const formatted = formatAuthError(err);
-      toast.error(formatted.message);
-    } finally {
-      setIsResetting(false);
-    }
-  };
+  const PasswordToggle = () => (
+    <button
+      type="button"
+      onClick={() => setShowPassword((v) => !v)}
+      className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-600"
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+    >
+      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  );
 
   return (
     <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center p-4 sm:p-6 lg:p-8">
-      <div className="w-full max-w-xl rounded-2xl bg-white p-6 sm:p-10 shadow-xl border border-neutral-100 transition-all">
-        
-        {/* Brand Header */}
+      <div className="w-full max-w-xl rounded-2xl bg-white p-6 sm:p-10 shadow-xl border border-neutral-100">
+        {/* Brand header */}
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 shadow-sm ring-8 ring-emerald-50">
             <Sprout className="h-8 w-8" />
@@ -232,106 +160,41 @@ export const AuthPage = () => {
           </h1>
           <p className="mt-2 text-sm text-neutral-500 max-w-md">
             {authMode === 'signin'
-              ? 'Access your agricultural work orders, active bids, and real-time market updates.'
-              : 'Join the premier Indian agricultural marketplace connecting farmland owners with verified contractors.'}
+              ? 'Sign in to manage harvesting work orders, bids and contracts.'
+              : 'Connecting farmland Producers with harvesting contractors through sealed bids.'}
           </p>
         </div>
 
-        {/* Tab Switcher: Sign In vs Sign Up */}
+        {/* Mode switcher */}
         <div className="mb-8 grid grid-cols-2 p-1.5 bg-neutral-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => switchMode('signin')}
-            className={`py-2.5 text-sm font-semibold rounded-lg transition-all ${
-              authMode === 'signin'
-                ? 'bg-white text-neutral-900 shadow-sm'
-                : 'text-neutral-500 hover:text-neutral-800'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode('signup')}
-            className={`py-2.5 text-sm font-semibold rounded-lg transition-all ${
-              authMode === 'signup'
-                ? 'bg-white text-emerald-800 shadow-sm'
-                : 'text-neutral-500 hover:text-neutral-800'
-            }`}
-          >
-            Create Account
-          </button>
+          {(['signin', 'signup'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => switchMode(mode)}
+              className={`py-2.5 text-sm font-semibold rounded-lg transition-all ${
+                authMode === mode ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-500 hover:text-neutral-800'
+              }`}
+            >
+              {mode === 'signin' ? 'Sign In' : 'Create Account'}
+            </button>
+          ))}
         </div>
 
-        {/* Actionable Error Alert if Email/Password is not enabled in Firebase Console */}
-        {authErrorBanner && (
-          <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-left animate-in fade-in duration-300">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 flex-shrink-0" />
-              <div className="space-y-2 text-sm">
-                <p className="font-semibold text-amber-900">{authErrorBanner.title}</p>
-                <p className="text-amber-800 leading-relaxed text-xs sm:text-sm">
-                  {authErrorBanner.message}
-                </p>
-                <div className="pt-2 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleGoogleSignIn}
-                    className="gap-2 text-xs"
-                  >
-                    <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24">
-                      <path d="M12.24 10.285V13.8h6.887c-.579 3.08-3.08 5.37-6.887 5.37-4.143 0-7.5-3.36-7.5-7.5s3.357-7.5 7.5-7.5c1.86 0 3.56.68 4.88 1.81l2.58-2.58C17.9 1.83 15.26 1 12.24 1 6.03 1 1 6.03 1 12.24S6.03 23.48 12.24 23.48c6.91 0 11.52-4.86 11.52-11.72 0-.79-.08-1.54-.23-2.26h-11.29z"/>
-                    </svg>
-                    Sign in with Google Instead
-                  </Button>
-                  {authErrorBanner.consoleUrl && (
-                    <a
-                      href={authErrorBanner.consoleUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-400 bg-amber-100/80 text-amber-900 hover:bg-amber-200 transition-colors"
-                    >
-                      Enable in Firebase Console
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================================= */}
-        {/* SIGN IN FORM                                                              */}
-        {/* ========================================================================= */}
+        {/* ---------------- SIGN IN ---------------- */}
         {authMode === 'signin' && (
           <form onSubmit={handleSignIn} className="space-y-4">
+            <Input
+              label="Email Address"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@farmland.in"
+              required
+              autoComplete="email"
+            />
             <div>
-              <Input
-                label="Email Address"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@farmland.com"
-                required
-                autoComplete="email"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-sm font-medium text-neutral-700">
-                  Password
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowForgotModal(true)}
-                  className="text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:underline"
-                >
-                  Forgot password?
-                </button>
-              </div>
+              <label className="block text-sm font-medium text-neutral-700 mb-1">Password</label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -340,337 +203,216 @@ export const AuthPage = () => {
                   placeholder="••••••••"
                   required
                   autoComplete="current-password"
-                  className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 pr-10 py-2 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-shadow"
+                  className={passwordInputClass}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-600"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                <PasswordToggle />
               </div>
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full h-11 text-base font-semibold mt-2"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? 'Authenticating...' : 'Sign In to Account'}
-            </Button>
-
-            {/* Social Authentication Divider */}
-            <div className="relative my-6">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-neutral-200" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-3 text-neutral-400 font-medium">Or continue with</span>
-              </div>
-            </div>
-
-            {/* Google Login Button */}
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full h-11 border-neutral-300 hover:bg-neutral-50 gap-3 font-semibold text-neutral-700"
-              onClick={handleGoogleSignIn}
-              disabled={isSubmitting}
-            >
-              <svg className="h-5 w-5" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              Sign In with Google
-            </Button>
-
-            {/* Quick Demo Mode Jump Bar */}
-            <div className="mt-8 pt-6 border-t border-neutral-100 bg-neutral-50/80 -mx-6 -mb-6 p-6 rounded-b-2xl">
-              <div className="flex items-center gap-2 mb-3">
-                <Sparkles className="h-4 w-4 text-emerald-600" />
-                <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
-                  Instant Test & Demo Access
-                </span>
-              </div>
-              <p className="text-xs text-neutral-500 mb-3">
-                Want to test the dashboards immediately without entering passwords?
+              <p className="mt-1.5 text-xs text-neutral-500">
+                Forgot your password? Ask the AgriBids administrator to reset it for you.
               </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => signInDemo('Customer')}
-                  className="bg-white hover:bg-emerald-50 hover:border-emerald-300 text-emerald-800 text-xs font-semibold py-2.5"
-                >
-                  <Tractor className="h-3.5 w-3.5 mr-1.5 text-emerald-600" />
-                  Demo as Customer
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => signInDemo('Bidder')}
-                  className="bg-white hover:bg-amber-50 hover:border-amber-300 text-amber-900 text-xs font-semibold py-2.5"
-                >
-                  <Users className="h-3.5 w-3.5 mr-1.5 text-amber-600" />
-                  Demo as Bidder
-                </Button>
-              </div>
             </div>
+
+            <Button type="submit" className="w-full h-11 text-base font-semibold mt-2" disabled={isSubmitting}>
+              {isSubmitting ? 'Signing in...' : 'Sign In'}
+            </Button>
+
+            {demoAccounts.length > 0 && (
+              <div className="mt-8 pt-6 border-t border-neutral-100 bg-neutral-50/80 -mx-6 -mb-6 sm:-mx-10 sm:-mb-10 p-6 sm:px-10 rounded-b-2xl">
+                <div className="flex items-center gap-2 mb-1">
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">Demo accounts</span>
+                </div>
+                <p className="text-xs text-neutral-500 mb-3">
+                  Demo mode is on. Sign in instantly as a seeded user.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {demoAccounts.map((a) => (
+                    <Button
+                      key={a.email}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSubmitting}
+                      onClick={() => handleDemoLogin(a)}
+                      className={`h-auto justify-start gap-2 bg-white py-2 text-left ${
+                        a.role === 'producer' ? 'hover:border-emerald-300 hover:bg-emerald-50' : 'hover:border-amber-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      {a.role === 'producer' ? (
+                        <Tractor className="h-4 w-4 shrink-0 text-emerald-600" />
+                      ) : (
+                        <Users className="h-4 w-4 shrink-0 text-amber-600" />
+                      )}
+                      <span className="flex flex-col">
+                        <span className="font-semibold">{a.displayName}</span>
+                        <span className="text-[11px] text-neutral-500">{ROLE_LABEL[a.role]}</span>
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
           </form>
         )}
 
-        {/* ========================================================================= */}
-        {/* SIGN UP FORM (DISTINCT, COMPREHENSIVE ONBOARDING)                          */}
-        {/* ========================================================================= */}
+        {/* ---------------- SIGN UP ---------------- */}
         {authMode === 'signup' && (
           <form onSubmit={handleSignUp} className="space-y-5">
-            
-            {/* Step 1: Explicit Role Selection Cards */}
             <div>
               <label className="block text-sm font-semibold text-neutral-900 mb-2">
-                Select Your Account Role <span className="text-red-500">*</span>
+                Account role <span className="text-red-500">*</span>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div
-                  onClick={() => setSelectedRole('Customer')}
-                  className={`cursor-pointer rounded-xl p-3.5 border-2 transition-all flex flex-col justify-between ${
-                    selectedRole === 'Customer'
-                      ? 'border-emerald-600 bg-emerald-50/60 ring-2 ring-emerald-500/20'
-                      : 'border-neutral-200 hover:border-emerald-300 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700">
-                        <Tractor className="h-4 w-4" />
+                {(
+                  [
+                    ['producer', Tractor, 'bg-emerald-100 text-emerald-700', 'Farmland owner. Post harvesting work orders and accept the best bid.'],
+                    ['bidder', Users, 'bg-amber-100 text-amber-700', 'Harvesting service provider. Bid on jobs; win one and you become its Contractor.'],
+                  ] as const
+                ).map(([value, Icon, iconClass, text]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => selectRole(value)}
+                    aria-pressed={role === value}
+                    className={`text-left rounded-xl p-3.5 border-2 transition-all ${
+                      role === value
+                        ? 'border-emerald-600 bg-emerald-50/60 ring-2 ring-emerald-500/20'
+                        : 'border-neutral-200 hover:border-emerald-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <div className={`p-1.5 rounded-lg ${iconClass}`}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <span className="font-bold text-sm text-neutral-900">{ROLE_LABEL[value]}</span>
                       </div>
-                      <span className="font-bold text-sm text-neutral-900">Customer</span>
+                      {role === value && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
                     </div>
-                    {selectedRole === 'Customer' && (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    )}
-                  </div>
-                  <p className="text-xs text-neutral-500 leading-snug">
-                    Post crop work orders (harvesting, spraying, tilling) & accept bids.
-                  </p>
-                </div>
-
-                <div
-                  onClick={() => setSelectedRole('Bidder')}
-                  className={`cursor-pointer rounded-xl p-3.5 border-2 transition-all flex flex-col justify-between ${
-                    selectedRole === 'Bidder'
-                      ? 'border-emerald-600 bg-emerald-50/60 ring-2 ring-emerald-500/20'
-                      : 'border-neutral-200 hover:border-emerald-300 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700">
-                        <Users className="h-4 w-4" />
-                      </div>
-                      <span className="font-bold text-sm text-neutral-900">Bidder</span>
-                    </div>
-                    {selectedRole === 'Bidder' && (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    )}
-                  </div>
-                  <p className="text-xs text-neutral-500 leading-snug">
-                    Browse open farm work orders & submit competitive price bids (₹).
-                  </p>
-                </div>
+                    <p className="text-xs text-neutral-500 leading-snug">{text}</p>
+                  </button>
+                ))}
               </div>
+              <p className="mt-1.5 text-xs text-neutral-400">The role is fixed once the account is created.</p>
             </div>
 
-            {/* Profile Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
-                label="Full Name"
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                label="Full Name *"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Rajesh Kumar"
+                required
+                maxLength={80}
                 autoComplete="name"
               />
               <Input
-                label={selectedRole === 'Customer' ? 'Farm / Village Name' : 'Company / Machinery Fleet'}
-                type="text"
-                value={businessName}
-                onChange={(e) => setBusinessName(e.target.value)}
-                placeholder={selectedRole === 'Customer' ? 'Green Meadows Farm' : 'Kisan Agri Machinery'}
+                label={role === 'producer' ? 'Farm / Village Name' : 'Company / Machinery Fleet'}
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder={role === 'producer' ? 'Green Meadows Farm' : 'Kisan Agri Machinery'}
+                maxLength={120}
               />
             </div>
 
-            {/* Email Address */}
-            <Input
-              label="Email Address"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="farmer@agribids.in"
-              required
-              autoComplete="email"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Email Address *"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="farmer@agribids.in"
+                required
+                autoComplete="email"
+              />
+              <Input
+                label="Phone (optional)"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98xxx xxxxx"
+                maxLength={20}
+                autoComplete="tel"
+              />
+            </div>
 
-            {/* Password Field with criteria */}
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Password (min 6 characters)
-              </label>
-              <div className="relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 mb-1">Password *</label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={`At least ${MIN_PASSWORD} characters`}
+                    required
+                    minLength={MIN_PASSWORD}
+                    maxLength={72}
+                    autoComplete="new-password"
+                    className={passwordInputClass}
+                  />
+                  <PasswordToggle />
+                </div>
+                {password.length > 0 && password.length < MIN_PASSWORD && (
+                  <p className="mt-1 text-xs text-red-500">Too short (min {MIN_PASSWORD}).</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 mb-1">Confirm Password *</label>
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat password"
                   required
                   autoComplete="new-password"
-                  className="flex h-10 w-full rounded-md border border-neutral-300 bg-white px-3 pr-10 py-2 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-shadow"
+                  className={passwordInputClass}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-600"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                {confirmPassword.length > 0 && (
+                  <p className={`mt-1 text-xs font-medium ${doPasswordsMatch ? 'text-emerald-600' : 'text-red-500'}`}>
+                    {doPasswordsMatch ? '✓ Passwords match' : '✗ Passwords do not match'}
+                  </p>
+                )}
               </div>
+            </div>
 
-              {/* Password strength helper */}
-              {password.length > 0 && (
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs">
-                  <div
-                    className={`h-1.5 flex-1 rounded-full transition-all ${
-                      password.length >= 8
-                        ? 'bg-emerald-500'
-                        : password.length >= 6
-                        ? 'bg-amber-400'
-                        : 'bg-red-400'
-                    }`}
+            {/* Terms & Conditions: required, versioned, recorded server-side */}
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+              {policyError ? (
+                <p className="text-sm text-red-600">{policyError}</p>
+              ) : !policy ? (
+                <p className="text-sm text-neutral-500">Loading Terms & Conditions…</p>
+              ) : (
+                <div className="flex items-start gap-2.5">
+                  <input
+                    id="agree-terms"
+                    type="checkbox"
+                    checked={agreeTerms}
+                    onChange={(e) => setAgreeTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-emerald-600 focus:ring-emerald-500"
                   />
-                  <span className="text-neutral-500">
-                    {password.length >= 8 ? 'Strong' : password.length >= 6 ? 'Good' : 'Too short (min 6)'}
-                  </span>
+                  <label htmlFor="agree-terms" className="text-sm text-neutral-700 leading-snug">
+                    I have read and agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowTerms(true)}
+                      className="font-semibold text-emerald-700 underline underline-offset-2 hover:text-emerald-800"
+                    >
+                      {policy.title} ({policy.version})
+                    </button>
+                    . I understand AgriBids is only a facilitator, payment is settled directly between the parties, and
+                    crop, weather and equipment risks are not borne by the platform.
+                  </label>
                 </div>
               )}
             </div>
 
-            {/* Confirm Password Field */}
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Confirm Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat your password"
-                  required
-                  autoComplete="new-password"
-                  className={`flex h-10 w-full rounded-md border px-3 pr-10 py-2 text-sm transition-shadow ${
-                    confirmPassword.length > 0
-                      ? doPasswordsMatch
-                        ? 'border-emerald-500 focus:ring-2 focus:ring-emerald-500'
-                        : 'border-red-400 focus:ring-2 focus:ring-red-500'
-                      : 'border-neutral-300 focus:ring-2 focus:ring-emerald-500'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-600"
-                >
-                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              {confirmPassword.length > 0 && (
-                <p className={`mt-1 text-xs font-medium ${doPasswordsMatch ? 'text-emerald-600' : 'text-red-500'}`}>
-                  {doPasswordsMatch ? '✓ Passwords match' : '✗ Passwords do not match'}
-                </p>
-              )}
-            </div>
-
-            {/* Terms Checkbox */}
-            <div className="flex items-start gap-2.5 pt-1">
-              <input
-                id="agree-terms"
-                type="checkbox"
-                checked={agreeTerms}
-                onChange={(e) => setAgreeTerms(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-neutral-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <label htmlFor="agree-terms" className="text-xs text-neutral-600 leading-snug cursor-pointer">
-                I agree to the <span className="font-semibold text-neutral-800">AgriBids Marketplace Terms</span>, commodity bidding guidelines, and local agricultural fair trade standards.
-              </label>
-            </div>
-
-            {/* Create Account Button */}
-            <Button
-              type="submit"
-              className="w-full h-11 text-base font-semibold mt-2"
-              disabled={isSubmitting || !isPasswordLongEnough || !doPasswordsMatch || !agreeTerms}
-            >
-              {isSubmitting ? 'Creating Account...' : `Register as ${selectedRole}`}
-            </Button>
-
-            {/* Alternative Sign up with Google */}
-            <div className="relative my-4">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-neutral-200" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-3 text-neutral-400 font-medium">Or register with</span>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full h-11 border-neutral-300 hover:bg-neutral-50 gap-3 font-semibold text-neutral-700"
-              onClick={handleGoogleSignIn}
-              disabled={isSubmitting}
-            >
-              <svg className="h-5 w-5" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              Sign Up with Google
+            <Button type="submit" className="w-full h-11 text-base font-semibold" disabled={!canSignUp}>
+              {isSubmitting ? 'Creating Account...' : `Register as ${ROLE_LABEL[role]}`}
             </Button>
           </form>
         )}
 
-        {/* Footer info switch */}
         <div className="mt-8 text-center text-sm">
           <span className="text-neutral-500">
             {authMode === 'signin' ? "Don't have an account yet? " : 'Already registered? '}
@@ -685,51 +427,58 @@ export const AuthPage = () => {
         </div>
       </div>
 
-      {/* Forgot Password Modal */}
-      {showForgotModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-neutral-100">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="p-2.5 rounded-xl bg-emerald-100 text-emerald-700">
-                <KeyRound className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-neutral-900">Reset Your Password</h3>
-                <p className="text-xs text-neutral-500">We'll send you a secure link to reset it.</p>
-              </div>
+      {policy && (
+        <Modal
+          isOpen={showTerms}
+          onClose={() => setShowTerms(false)}
+          title={`${policy.title} · ${policy.version}`}
+          size="lg"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setShowTerms(false)}>
+                Close
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setAgreeTerms(true);
+                  setShowTerms(false);
+                }}
+              >
+                I agree
+              </Button>
             </div>
-
-            <form onSubmit={handleResetPassword} className="space-y-4">
-              <Input
-                label="Registered Email Address"
-                type="email"
-                value={forgotEmail}
-                onChange={(e) => setForgotEmail(e.target.value)}
-                placeholder="your.email@example.com"
-                required
-              />
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setShowForgotModal(false)}
-                  disabled={isResetting}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={isResetting || !forgotEmail}
-                >
-                  {isResetting ? 'Sending Link...' : 'Send Reset Link'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+          }
+        >
+          <PolicyText policy={policy} />
+        </Modal>
       )}
     </div>
   );
 };
+
+const PolicyText = ({ policy }: { policy: LegalPolicy }) => (
+  <div className="space-y-5 text-sm text-neutral-700">
+    <p className="text-xs text-neutral-500">Effective {policy.effectiveDate}</p>
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+      <p className="mb-2 flex items-center gap-2 font-semibold text-emerald-900">
+        <FileText className="h-4 w-4" /> Key points
+      </p>
+      <ul className="list-disc space-y-1 pl-5 text-emerald-900">
+        {policy.summary.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ul>
+    </div>
+    {policy.sections.map((section) => (
+      <section key={section.heading}>
+        <h3 className="mb-1.5 font-semibold text-neutral-900">{section.heading}</h3>
+        <div className="space-y-2 leading-relaxed">
+          {section.body.map((p) => (
+            <p key={p}>{p}</p>
+          ))}
+        </div>
+      </section>
+    ))}
+  </div>
+);

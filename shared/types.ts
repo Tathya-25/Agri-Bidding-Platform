@@ -22,3 +22,67 @@ export interface HealthResponse {
   uptimeSec: number;
   time: number;
 }
+
+// ---- Auth (Slice 1) ----
+
+/** A user as the API exposes it: never includes the password hash. */
+export interface PublicUser {
+  id: string;
+  email: string;
+  role: UserRole;
+  displayName: string;
+  orgName: string | null;
+  phone: string | null;
+  createdAt: number;
+}
+
+export type TermsVersions = Record<PolicyKey, string>;
+
+export interface MeResponse {
+  user: PublicUser;
+  /** Contracts where this user is the Contractor and work is not yet verified. */
+  activeContractCount: number;
+  termsVersions: TermsVersions;
+}
+
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  role: UserRole;
+  displayName: string;
+  orgName?: string;
+  phone?: string;
+  /** Version of the role's Terms the user was shown and accepted. */
+  termsVersion: string;
+  acceptTerms: true;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface DemoAccount {
+  email: string;
+  password: string;
+  role: UserRole;
+  displayName: string;
+  orgName: string | null;
+}
+
+// ---- Legal ----
+
+export interface LegalSection {
+  heading: string;
+  body: string[];
+}
+
+export interface LegalPolicy {
+  key: PolicyKey;
+  version: string;
+  title: string;
+  effectiveDate: string;
+  /** Plain-language key points shown above the full text. */
+  summary: string[];
+  sections: LegalSection[];
+}

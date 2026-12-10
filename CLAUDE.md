@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `docs/ARCHITECTURE_AND_PLAN.md` is the approved source of truth (approved 2026-12-09). It holds the audit, architecture, data model and state machines, API contract, and the 6-slice build plan. Work slice by slice. Each slice ends with `npm run lint`, `npm run build`, `npm test` and manual checks, then stops for user verification and commit.
 
-**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ⏳ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · Slice 2 (orders, images, bids, expiry) · Slice 3 (accept, contracts, notifications) · Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
+**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ⏳ Slice 2 (orders, images, bids, expiry) · Slice 3 (accept, contracts, notifications) · Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
 
 ## Commands
 
@@ -28,7 +28,11 @@ npm start            # Production: Express on HOST:PORT (default 0.0.0.0:8080) s
 npm test             # node:test via `tsx --test "server/**/*.test.ts"`
 npm run lint         # tsc --noEmit over src/, server/, shared/, vite.config.ts (no ESLint)
 npm run backup       # VACUUM INTO data/backups/agribids-<ts>.db (safe while running)
+npm run seed         # Wipe + load demo data (server/scripts/seed.ts → server/db/seed.ts). Refuses if non-demo users exist; `-- --force` overrides
+npm run reset-password -- <email> [newPassword]   # No email on a LAN; random password printed if omitted; revokes the user's sessions
 ```
+
+The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/auth.test.ts` for the cookie-jar `Client` helper and the `extraApiRoutes` probe pattern.
 
 The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`, `DATA_DIR` (default `./data`, gitignored, holds `agribids.db`, `uploads/`, `backups/`), `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DEMO_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`. It is validated with zod in `server/config.ts`.
 
@@ -43,17 +47,21 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - `001_init.sql` already holds the full MVP schema. The schema itself enforces one bid per bidder per order and one accepted bid per order.
 - **Shared types:** `shared/types.ts`, imported by the server via a relative path and by the client as `@/shared/types`. Its status unions must match the SQL CHECK constraints.
 - **Roles:** Each account has a fixed role, `producer` (farmer, formerly "Customer") or `bidder`. *Contractor* is derived per contract (`contracts.contractor_id`) and is never stored as a role. Every permission check happens on the server.
-- **Still to come (see plan):** cookie sessions + bcryptjs auth, multer uploads to `DATA_DIR/uploads`, server-side Gemini with a deterministic fallback, polling-based notifications.
+- **Auth (Slice 1):** `bcryptjs` (cost 10) with an opaque 32-byte token in the httpOnly, `SameSite=Lax` cookie `agribids_session`. Only the token's SHA-256 is stored in `sessions`, and expiry is fixed at `SESSION_TTL_DAYS`.
+  - Middleware chain on `/api` (`server/app.ts`): `requireCsrfHeader` (every POST/PUT/PATCH/DELETE needs `X-Requested-With: agribids`, else 403), then `loadSession` (sets `req.user`).
+  - Gate routes with `requireAuth` / `requireRole('producer' | 'bidder')` from `server/middleware/auth.ts`. Resource ownership checks go in services.
+  - Express 4 doesn't catch async rejections, so wrap async handlers in `asyncHandler()` (`middleware/errors.ts`).
+  - Routes: `/api/auth/{register,login,logout,me,demo-accounts}` and `/api/legal/:policyKey`. `demo-accounts` returns 404 unless `DEMO_MODE`.
+- **Legal:** `shared/legal.ts` holds the versioned Producer / Bidder T&C text (`v1`). Changing the wording means bumping the version. Each action that needs consent takes the client's `termsVersion`, checks it with `assertCurrentTermsVersion(role, v)`, and inserts `recordAcceptance(...)` in the same transaction (`server/services/legal.ts`). The policy key is always derived from the role.
+- **Frontend:**
+  - `src/services/api.ts` is a thin `fetch` client. It throws `ApiError`, has no fallbacks, and always sends the CSRF header. Use `errorMessage(err)` for toasts.
+  - `src/context/AuthContext.tsx` bootstraps from `GET /api/auth/me`. Its `homePathFor(user)` returns `/producer` or `/marketplace`.
+  - `ProducerHome` and `BidderHome` are placeholder shells until Slice 2. The old `CustomerDashboard` and `BidderMarketplace` JSX can be recovered from commit `eb66c2d` for reuse.
+- **Still to come (see plan):** multer uploads to `DATA_DIR/uploads` (the seed already writes SVG placeholders to `uploads/orders` and `uploads/proofs`), server-side Gemini with a deterministic fallback, polling-based notifications, and a login rate limit + sliding sessions (Slice 6).
 
-## Legacy Prototype (still present until Slice 1/4 removes it)
+## Notes
 
-> Don't extend any of this. It is being replaced. Don't add new features on top of Firebase or localStorage.
-
-- The frontend is still the AI Studio client-only React 19 + Vite + Tailwind v4 SPA on Firebase Auth + Firestore. The build and type-check still need the gitignored `firebase-applet-config.json` (copy it from `firebase-applet-config.example.json`).
-- `src/services/api.ts` has two backends per call (Firestore, and a localStorage "demo store" seeded with `mock-*` data). It **silently falls back to localStorage** on most Firestore errors.
-- `src/context/AuthContext.tsx` exposes `effectiveRole = devModeRole || profile.role`, and the Navbar "Demo / Dev Mode" toggle changes client-side views only.
-- `src/services/ai.ts` calls Gemini from the browser with `VITE_GEMINI_API_KEY`, which makes the key public.
-- `firestore.rules` doesn't validate values or transitions.
+- Firebase, the localStorage demo store, the client-side role toggle and the browser-side Gemini call (`src/services/ai.ts`, `VITE_GEMINI_API_KEY`) were all removed in Slice 1. Don't reintroduce client-side fallbacks.
 - Leave the `DISABLE_HMR` handling in `vite.config.ts` alone. The `@` alias points to the repo root, not `src/`.
 
 ## Conventions

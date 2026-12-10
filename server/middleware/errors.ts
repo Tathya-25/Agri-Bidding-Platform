@@ -20,6 +20,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Express 4 does not catch rejected promises: wrap every async handler so
+ * thrown ApiErrors (and unexpected errors) reach errorHandler.
+ */
+export function asyncHandler(fn: (...args: Parameters<RequestHandler>) => Promise<unknown>): RequestHandler {
+  return (req, res, next) => {
+    fn(req, res, next).catch(next);
+  };
+}
+
 export const apiNotFound: RequestHandler = (req, _res, next) => {
   next(new ApiError(404, 'NOT_FOUND', `No API route for ${req.method} ${req.path}`));
 };

@@ -5,6 +5,7 @@ import { config } from './config.ts';
 import { closeDb, initDb } from './db/connection.ts';
 import { migrate } from './db/migrate.ts';
 import { createApp } from './app.ts';
+import { purgeExpiredSessions } from './services/auth.ts';
 
 function lanAddresses(): string[] {
   return Object.values(os.networkInterfaces())
@@ -16,6 +17,8 @@ function lanAddresses(): string[] {
 const db = initDb(config.dbPath);
 const { from, to } = migrate(db);
 console.log(`[db] ${config.dbPath} (schema v${from}${from !== to ? ` → v${to}` : ''})`);
+const purged = purgeExpiredSessions(db);
+if (purged) console.log(`[db] removed ${purged} expired session(s)`);
 
 fs.mkdirSync(config.uploadsDir, { recursive: true });
 
