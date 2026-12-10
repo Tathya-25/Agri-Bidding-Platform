@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `docs/ARCHITECTURE_AND_PLAN.md` is the approved source of truth (approved 2026-12-09). It holds the audit, architecture, data model and state machines, API contract, and the 6-slice build plan. Work slice by slice. Each slice ends with `npm run lint`, `npm run build`, `npm test` and manual checks, then stops for user verification and commit.
 
-**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ⏳ Slice 2 (orders, images, bids, expiry) · Slice 3 (accept, contracts, notifications) · Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
+**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ✅ Slice 2 (orders, images, sealed bids, expiry) · ⏳ Slice 3 (accept, contracts, notifications) · Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
 
 ## Commands
 
@@ -32,7 +32,7 @@ npm run seed         # Wipe + load demo data (server/scripts/seed.ts → server/
 npm run reset-password -- <email> [newPassword]   # No email on a LAN; random password printed if omitted; revokes the user's sessions
 ```
 
-The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/auth.test.ts` for the cookie-jar `Client` helper and the `extraApiRoutes` probe pattern.
+The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/helpers.ts`: `startTestApp()` (in-memory DB + temp uploads folder), the cookie-jar `Client`, `registerUser`, `postOrder`, `postBid`, `makeOverdue`, and `acceptBidDirectly` (a stand-in until Slice 3's accept exists).
 
 The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`, `DATA_DIR` (default `./data`, gitignored, holds `agribids.db`, `uploads/`, `backups/`), `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DEMO_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`. It is validated with zod in `server/config.ts`.
 
@@ -52,12 +52,20 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - Gate routes with `requireAuth` / `requireRole('producer' | 'bidder')` from `server/middleware/auth.ts`. Resource ownership checks go in services.
   - Express 4 doesn't catch async rejections, so wrap async handlers in `asyncHandler()` (`middleware/errors.ts`).
   - Routes: `/api/auth/{register,login,logout,me,demo-accounts}` and `/api/legal/:policyKey`. `demo-accounts` returns 404 unless `DEMO_MODE`.
+- **Work orders & sealed bids (Slice 2):** `server/services/{workOrders,bids,reputation,expiry}.ts`; routes `/api/work-orders` (`?tab=open`, `/mine?tab=`, `/:id`, `/:id/cancel`, `/:id/bids`) and `/api/bids/mine?tab=`.
+  - **Bids are sealed.** Owner and bidder get different DTOs (`WorkOrderForOwner` / `WorkOrderForBidder`), built field by field with no row spreading. A bidder never sees another bidder's data, nor how many bids there are. `bids.test.ts` probes every endpoint for leaks: add new bidder-visible endpoints to it.
+  - **Lazy expiry:** `expireOverdueOrders(db, now)` opens its own transaction, so call it *before* `runInImmediateTransaction`, never inside. Otherwise a 409 thrown later would roll the expiry back. Every order/bid read and write calls it; a 30 s throttled middleware covers the rest.
+  - Conflicts are 409 `DUPLICATE_BID`, `BIDDING_CLOSED` (deadline passed) or `ORDER_NOT_OPEN` (assigned, closed, cancelled).
+- **Uploads:** `server/middleware/upload.ts`. Multer keeps the file in memory (1 image, 5 MB). `saveImage()` checks the magic bytes (JPEG/PNG/WebP; never trust the client's MIME type or file name) and writes `DATA_DIR/uploads/<folder>/<uuid>.<ext>` only after the rest of the request is valid; call `removeImage()` if the DB write then fails. Put `requireRole` before `imageUpload`.
+  - `GET /media/orders/:file` (signed-in users) serves order photos and the seeded SVGs. An order without a photo has `image_path = NULL`, and the UI draws a crop tile.
 - **Legal:** `shared/legal.ts` holds the versioned Producer / Bidder T&C text (`v1`). Changing the wording means bumping the version. Each action that needs consent takes the client's `termsVersion`, checks it with `assertCurrentTermsVersion(role, v)`, and inserts `recordAcceptance(...)` in the same transaction (`server/services/legal.ts`). The policy key is always derived from the role.
 - **Frontend:**
   - `src/services/api.ts` is a thin `fetch` client. It throws `ApiError`, has no fallbacks, and always sends the CSRF header. Use `errorMessage(err)` for toasts.
   - `src/context/AuthContext.tsx` bootstraps from `GET /api/auth/me`. Its `homePathFor(user)` returns `/producer` or `/marketplace`.
-  - `ProducerHome` and `BidderHome` are placeholder shells until Slice 2. The old `CustomerDashboard` and `BidderMarketplace` JSX can be recovered from commit `eb66c2d` for reuse.
-- **Still to come (see plan):** multer uploads to `DATA_DIR/uploads` (the seed already writes SVG placeholders to `uploads/orders` and `uploads/proofs`), server-side Gemini with a deterministic fallback, polling-based notifications, and a login rate limit + sliding sessions (Slice 6).
+  - `usePolling(load)` (`src/hooks/usePolling.ts`) loads now, every 20 s and on focus. `load` must be wrapped in `useCallback`.
+  - Pages: `ProducerDashboard`, `CreateWorkOrder`, `ProducerOrderDetail`, `Marketplace`, `MyBids`. Tabs live in the URL (`useTab`). Order pieces are in `src/components/orders/`. `TermsConsent` yields the accepted `termsVersion`; remount it (change its `key`) after `TERMS_VERSION_MISMATCH`.
+  - Placeholders to replace: the Active Contracts tab and the note under the bids (Slice 3), and the read-only contract line in `MyBids` (Slice 5).
+- **Still to come (see plan):** notifications for new bids and expired orders (Slice 3, along with accept), proof photo uploads (Slice 5), server-side Gemini with a deterministic fallback, polling-based notifications, and a login rate limit + sliding sessions (Slice 6).
 
 ## Notes
 
@@ -68,6 +76,7 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
 
 - UI primitives live in `src/components/ui/` (Button, Input, Modal). Combine class names with `cn()` from `src/utils/cn.ts` (clsx + tailwind-merge).
 - Use `react-hot-toast` for user feedback and `lucide-react` for icons.
+- Limits and option lists used by both sides (crops, states, image and bid limits) are in `shared/constants.ts`.
 - Server code imports with explicit `.ts` extensions (ESM + tsx).
 - Money is stored as INTEGER rupees, times as INTEGER epoch ms, and IDs as TEXT UUIDs.
 - State transitions are guarded `UPDATE ... WHERE status = ?` statements inside `runInImmediateTransaction`. If `changes !== 1`, the route returns a 409 `ApiError`, which must reach the UI toast.

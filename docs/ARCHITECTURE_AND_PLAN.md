@@ -304,6 +304,13 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
   - A bidder cannot see another bidder's amount (GET by bidder B).
   - An order with a past deadline shows as Archived/expired for both sides.
   - Tests cover bid uniqueness and expiry.
+- **Done (2026-12-10).** Deviations from this plan:
+  - Lazy expiry commits in its own transaction *before* the bid transaction, not inside it. A late bid's 409 would otherwise roll the expiry back. Slice 3's accept must do the same.
+  - Multer uses memory storage, not disk storage: a file is written only after the form, the Terms and its magic bytes are checked, so rejected uploads never reach disk.
+  - An order without a photo has no image file; the UI draws a crop tile.
+  - Bidders are not told how many bids an order has.
+  - Notifications for new bids and expired orders move to Slice 3, with the notification service.
+  - All three `/my-bids` tabs landed here, wired to the seeded contracts.
 
 **Day 3 AM, Slice 3: Atomic accept, contracts, notifications**
 - Accept transaction, contract creation, notification service, and triggers for bid submitted, accepted and rejected.

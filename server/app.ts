@@ -7,20 +7,25 @@ import { config } from './config.ts';
 import { loadSession } from './middleware/auth.ts';
 import { requireCsrfHeader } from './middleware/csrf.ts';
 import { createAuthRouter } from './routes/auth.ts';
+import { bidsRouter } from './routes/bids.ts';
 import { healthRouter } from './routes/health.ts';
 import { legalRouter } from './routes/legal.ts';
+import { createMediaRouter } from './routes/media.ts';
+import { createWorkOrdersRouter } from './routes/workOrders.ts';
+import { createExpirySweep } from './services/expiry.ts';
 
 export interface AppOptions {
   /** Built Vite frontend to serve; skipped if the folder has no index.html. */
   distDir?: string;
   /** Offer seeded demo logins (GET /api/auth/demo-accounts). Defaults to DEMO_MODE. */
   demoMode?: boolean;
-  /** Tests only: mount extra routes on /api (after CSRF + session middleware, before the JSON 404). */
-  extraApiRoutes?: (api: express.Router) => void;
+  /** Where uploaded files live. Defaults to DATA_DIR/uploads; tests use a temp folder. */
+  uploadsDir?: string;
 }
 
 /** Builds the Express app without listening, so tests can drive it directly. */
 export function createApp(options: AppOptions = {}) {
+  const uploadsDir = options.uploadsDir ?? config.uploadsDir;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -32,12 +37,17 @@ export function createApp(options: AppOptions = {}) {
   const api = express.Router();
   api.use(requireCsrfHeader);
   api.use(loadSession);
+  api.use(createExpirySweep());
   api.use('/health', healthRouter);
   api.use('/auth', createAuthRouter({ demoMode: options.demoMode ?? config.demoMode }));
   api.use('/legal', legalRouter);
-  options.extraApiRoutes?.(api);
+  api.use('/work-orders', createWorkOrdersRouter({ uploadsDir }));
+  api.use('/bids', bidsRouter);
   api.use(apiNotFound);
   app.use('/api', api);
+
+  // ---- Uploaded files ----
+  app.use('/media', loadSession, createMediaRouter({ uploadsDir }));
 
   // ---- Built frontend (production) ----
   const indexHtml = options.distDir ? path.join(options.distDir, 'index.html') : null;
@@ -45,7 +55,7 @@ export function createApp(options: AppOptions = {}) {
     app.use(express.static(options.distDir, { index: false, maxAge: '1h' }));
     // SPA fallback: any other GET that accepts HTML gets index.html (client-side routing).
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/media/') || !req.accepts('html')) return next();
+      if (!req.accepts('html')) return next();
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(indexHtml);
     });

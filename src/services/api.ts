@@ -4,12 +4,22 @@
 
 import type {
   ApiErrorBody,
+  BidForOwner,
   DemoAccount,
   LegalPolicy,
   LoginRequest,
   MeResponse,
+  MyBidsResponse,
+  MyBidsTab,
+  MyBidSummary,
+  MyOrdersResponse,
+  PlaceBidRequest,
   PolicyKey,
+  ProducerOrderTab,
   RegisterRequest,
+  WorkOrderDetail,
+  WorkOrderForBidder,
+  WorkOrderForOwner,
 } from '@/shared/types';
 
 export class ApiError extends Error {
@@ -90,4 +100,24 @@ export const authApi = {
 
 export const legalApi = {
   get: (key: PolicyKey) => request<LegalPolicy>('GET', `/legal/${key}`),
+};
+
+export const workOrdersApi = {
+  /** The marketplace. */
+  listOpen: () => request<{ orders: WorkOrderForBidder[] }>('GET', '/work-orders?tab=open'),
+  /** The producer's own orders. */
+  mine: (tab: ProducerOrderTab) => request<MyOrdersResponse>('GET', `/work-orders/mine?tab=${tab}`),
+  get: (id: string) => request<{ order: WorkOrderDetail }>('GET', `/work-orders/${encodeURIComponent(id)}`),
+  /** Multipart form, with an optional `image` file. */
+  create: (form: FormData) => request<{ order: WorkOrderForOwner }>('POST', '/work-orders', form),
+  cancel: (id: string) => request<{ order: WorkOrderForOwner }>('POST', `/work-orders/${encodeURIComponent(id)}/cancel`),
+  /** All bids on an order: its owner only. */
+  bids: (id: string) => request<{ bids: BidForOwner[] }>('GET', `/work-orders/${encodeURIComponent(id)}/bids`),
+  placeBid: (id: string, body: PlaceBidRequest) =>
+    request<{ bid: MyBidSummary }>('POST', `/work-orders/${encodeURIComponent(id)}/bids`, body),
+};
+
+export const bidsApi = {
+  /** The bidder's own bids. */
+  mine: (tab: MyBidsTab) => request<MyBidsResponse>('GET', `/bids/mine?tab=${tab}`),
 };

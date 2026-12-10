@@ -4,8 +4,11 @@ import { Toaster } from 'react-hot-toast';
 import { AuthProvider, homePathFor, useAuth } from './context/AuthContext';
 import { Navbar } from './components/layout/Navbar';
 import { AuthPage } from './pages/Auth';
-import { ProducerHome } from './pages/ProducerHome';
-import { BidderHome } from './pages/BidderHome';
+import { CreateWorkOrder } from './pages/CreateWorkOrder';
+import { Marketplace } from './pages/Marketplace';
+import { MyBids } from './pages/MyBids';
+import { ProducerDashboard } from './pages/ProducerDashboard';
+import { ProducerOrderDetail } from './pages/ProducerOrderDetail';
 import type { UserRole } from '@/shared/types';
 
 const Spinner = () => (
@@ -46,7 +49,23 @@ const AppContent = () => {
             path="/producer"
             element={
               <ProtectedRoute role="producer">
-                <ProducerHome />
+                <ProducerDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/producer/orders/new"
+            element={
+              <ProtectedRoute role="producer">
+                <CreateWorkOrder />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/producer/orders/:id"
+            element={
+              <ProtectedRoute role="producer">
+                <ProducerOrderDetail />
               </ProtectedRoute>
             }
           />
@@ -54,7 +73,15 @@ const AppContent = () => {
             path="/marketplace"
             element={
               <ProtectedRoute role="bidder">
-                <BidderHome />
+                <Marketplace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-bids"
+            element={
+              <ProtectedRoute role="bidder">
+                <MyBids />
               </ProtectedRoute>
             }
           />

@@ -1,88 +1,26 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { closeDb, getDb, initDb } from '../db/connection.ts';
-import { migrate } from '../db/migrate.ts';
+import { getDb } from '../db/connection.ts';
 import { createApp } from '../app.ts';
-import { requireRole } from '../middleware/auth.ts';
 import { SESSION_COOKIE } from '../middleware/auth.ts';
 import { CURRENT_TERMS_VERSIONS } from '../../shared/legal.ts';
 import type { MeResponse, RegisterRequest } from '../../shared/types.ts';
+import { Client, registerUser, registrationBody, startTestApp, type TestApp } from './helpers.ts';
 
-let server: Server;
-let base = '';
+let app: TestApp;
 
 before(() => {
-  migrate(initDb(':memory:'));
-  const app = createApp({
-    demoMode: false,
-    extraApiRoutes: (api) => {
-      // Stand-in for producer-only routes (real ones arrive in Slice 2); runs through the full API pipeline.
-      api.get('/_probe/producer', requireRole('producer'), (req, res) => res.json({ ok: true, userId: req.user!.id }));
-      api.post('/_probe/producer', requireRole('producer'), (_req, res) => res.json({ ok: true }));
-    },
-  });
-  server = app.listen(0);
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  app = startTestApp();
 });
+after(() => app.close());
 
-after(() => {
-  server.close();
-  closeDb();
-});
-
-/** Minimal browser stand-in: keeps the session cookie between requests and sends the CSRF header. */
-class Client {
-  cookie = '';
-  lastSetCookie: string[] = [];
-
-  async request(method: string, path: string, body?: unknown, opts: { csrf?: boolean } = {}) {
-    const headers: Record<string, string> = {};
-    if (opts.csrf !== false) headers['X-Requested-With'] = 'agribids';
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (this.cookie) headers.Cookie = this.cookie;
-    const res = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    this.lastSetCookie = res.headers.getSetCookie();
-    for (const sc of this.lastSetCookie) {
-      const [pair] = sc.split(';');
-      const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
-      if (name !== SESSION_COOKIE) continue;
-      this.cookie = value ? `${name}=${value}` : '';
-    }
-    return res;
-  }
-
-  get token() {
-    return this.cookie.slice(SESSION_COOKIE.length + 1);
-  }
-}
-
-function registration(overrides: Partial<RegisterRequest> & Record<string, unknown> = {}) {
-  const role = (overrides.role as RegisterRequest['role']) ?? 'producer';
-  return {
-    email: `user-${crypto.randomUUID().slice(0, 8)}@example.in`,
-    password: 'correct-horse',
-    role,
-    displayName: 'Test User',
-    orgName: 'Test Farm',
-    termsVersion: CURRENT_TERMS_VERSIONS[role === 'producer' ? 'producer_terms' : 'bidder_terms'],
-    acceptTerms: true,
-    ...overrides,
-  };
-}
-
-async function registered(overrides: Partial<RegisterRequest> = {}) {
-  const client = new Client();
-  const body = registration(overrides);
-  const res = await client.request('POST', '/api/auth/register', body);
-  assert.equal(res.status, 201, await res.clone().text());
-  return { client, body, me: (await res.json()) as MeResponse };
-}
+const registration = registrationBody;
+const registered = (overrides: Partial<RegisterRequest> = {}) => registerUser(app.base, overrides);
 
 test('register creates the user, a session cookie and a registration legal acceptance', async () => {
-  const client = new Client();
+  const client = new Client(app.base);
   const body = registration({ role: 'bidder', email: '  Mixed.Case@Example.IN ' });
   const res = await client.request('POST', '/api/auth/register', body);
   assert.equal(res.status, 201);
@@ -130,7 +68,7 @@ test('register rejects stale terms, missing acceptance, bad input and duplicate 
   const db = getDb();
   const countUsers = () => Number((db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n);
   const before = countUsers();
-  const client = new Client();
+  const client = new Client(app.base);
 
   const stale = await client.request('POST', '/api/auth/register', registration({ termsVersion: 'v0' }));
   assert.equal(stale.status, 400);
@@ -150,14 +88,14 @@ test('register rejects stale terms, missing acceptance, bad input and duplicate 
   assert.equal(client.cookie, '', 'no session issued on failure');
 
   const { body } = await registered();
-  const dup = await new Client().request('POST', '/api/auth/register', registration({ email: body.email.toUpperCase() }));
+  const dup = await new Client(app.base).request('POST', '/api/auth/register', registration({ email: body.email.toUpperCase() }));
   assert.equal(dup.status, 409);
   assert.equal((await dup.json()).error.code, 'EMAIL_TAKEN');
 });
 
 test('mutating requests without X-Requested-With are rejected (CSRF)', async () => {
   const { client, body } = await registered();
-  const anon = new Client();
+  const anon = new Client(app.base);
   for (const [path, payload] of [
     ['/api/auth/register', registration()],
     ['/api/auth/login', { email: body.email, password: body.password }],
@@ -175,15 +113,15 @@ test('mutating requests without X-Requested-With are rejected (CSRF)', async () 
 test('login: correct credentials issue a session; wrong password and unknown email look identical', async () => {
   const { body } = await registered({ role: 'bidder' });
 
-  const client = new Client();
+  const client = new Client(app.base);
   const ok = await client.request('POST', '/api/auth/login', { email: body.email.toUpperCase(), password: body.password });
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as MeResponse).user.email, body.email);
   assert.ok(client.token);
   assert.equal((await client.request('GET', '/api/auth/me')).status, 200);
 
-  const wrongPw = await new Client().request('POST', '/api/auth/login', { email: body.email, password: 'nope-nope-nope' });
-  const unknown = await new Client().request('POST', '/api/auth/login', { email: 'ghost@example.in', password: body.password });
+  const wrongPw = await new Client(app.base).request('POST', '/api/auth/login', { email: body.email, password: 'nope-nope-nope' });
+  const unknown = await new Client(app.base).request('POST', '/api/auth/login', { email: 'ghost@example.in', password: body.password });
   assert.equal(wrongPw.status, 401);
   assert.equal(unknown.status, 401);
   const [a, b] = [await wrongPw.json(), await unknown.json()];
@@ -212,7 +150,7 @@ test('logout deletes the session server-side and clears the cookie', async () =>
   assert.equal(Number(n.n), 0);
 
   // Replaying the old cookie no longer works: the session is revoked, not just forgotten by the browser.
-  const replay = new Client();
+  const replay = new Client(app.base);
   replay.cookie = stolenToken;
   const meRes = await replay.request('GET', '/api/auth/me');
   assert.equal(meRes.status, 401);
@@ -235,34 +173,14 @@ test('expired sessions are rejected, deleted and their cookie cleared', async ()
 });
 
 test('a forged cookie is not a session', async () => {
-  const client = new Client();
+  const client = new Client(app.base);
   client.cookie = `${SESSION_COOKIE}=${crypto.randomBytes(32).toString('base64url')}`;
   assert.equal((await client.request('GET', '/api/auth/me')).status, 401);
 });
 
-test('RBAC: a bidder gets 403 on a producer-only route; producer 200; anonymous 401', async () => {
-  const { client: bidder } = await registered({ role: 'bidder' });
-  const { client: producer, me: producerMe } = await registered({ role: 'producer' });
-
-  const denied = await bidder.request('GET', '/api/_probe/producer');
-  assert.equal(denied.status, 403);
-  assert.equal((await denied.json()).error.code, 'FORBIDDEN');
-
-  // A crafted mutating request (correct CSRF header, extra "role" in the body) is still refused.
-  const crafted = await bidder.request('POST', '/api/_probe/producer', { role: 'producer' });
-  assert.equal(crafted.status, 403);
-
-  const allowed = await producer.request('GET', '/api/_probe/producer');
-  assert.equal(allowed.status, 200);
-  assert.equal((await allowed.json()).userId, producerMe.user.id);
-
-  const anon = await new Client().request('GET', '/api/_probe/producer');
-  assert.equal(anon.status, 401);
-});
-
 test('GET /api/legal/:policyKey serves the current versioned terms; unknown keys 404', async () => {
   for (const key of ['producer_terms', 'bidder_terms'] as const) {
-    const res = await fetch(`${base}/api/legal/${key}`);
+    const res = await fetch(`${app.base}/api/legal/${key}`);
     assert.equal(res.status, 200);
     const policy = await res.json();
     assert.equal(policy.key, key);
@@ -272,13 +190,13 @@ test('GET /api/legal/:policyKey serves the current versioned terms; unknown keys
       assert.ok(text.includes(phrase), `${key} mentions "${phrase}"`);
     }
   }
-  const missing = await fetch(`${base}/api/legal/nope`);
+  const missing = await fetch(`${app.base}/api/legal/nope`);
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.code, 'POLICY_NOT_FOUND');
 });
 
 test('demo accounts endpoint exists only in DEMO_MODE', async () => {
-  const off = await fetch(`${base}/api/auth/demo-accounts`);
+  const off = await fetch(`${app.base}/api/auth/demo-accounts`);
   assert.equal(off.status, 404);
 
   const demoServer = createApp({ demoMode: true }).listen(0);

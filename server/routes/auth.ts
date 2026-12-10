@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router, type Request } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.ts';
 import { getDb, runInImmediateTransaction } from '../db/connection.ts';
@@ -16,6 +16,7 @@ import {
   type UserRow,
 } from '../services/auth.ts';
 import { assertCurrentTermsVersion, recordAcceptance } from '../services/legal.ts';
+import { clientInfo } from '../utils/http.ts';
 import { CURRENT_TERMS_VERSIONS } from '../../shared/legal.ts';
 import type { DemoAccount, MeResponse } from '../../shared/types.ts';
 
@@ -51,10 +52,6 @@ function meResponse(user: UserRow): MeResponse {
     activeContractCount: activeContractCount(getDb(), user.id),
     termsVersions: CURRENT_TERMS_VERSIONS,
   };
-}
-
-function clientInfo(req: Request) {
-  return { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null };
 }
 
 export interface AuthRouterOptions {

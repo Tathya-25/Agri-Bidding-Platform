@@ -86,3 +86,109 @@ export interface LegalPolicy {
   summary: string[];
   sections: LegalSection[];
 }
+
+// ---- Work orders & sealed bids (Slice 2) ----
+
+/** Fields of a work order that everyone allowed to see the order may see. */
+export interface WorkOrderBase {
+  id: string;
+  title: string;
+  cropType: string;
+  areaAcres: number;
+  village: string;
+  district: string;
+  state: string;
+  locationNote: string | null;
+  description: string | null;
+  /** `/media/orders/...`, or null when the producer added no photo. */
+  imageUrl: string | null;
+  imageIsPlaceholder: boolean;
+  harvestWindowStart: number | null;
+  harvestWindowEnd: number | null;
+  biddingClosesAt: number;
+  status: WorkOrderStatus;
+  createdAt: number;
+  producer: { displayName: string; orgName: string | null };
+}
+
+/** A bidder's own bid. */
+export interface MyBidSummary {
+  id: string;
+  amountInr: number;
+  note: string | null;
+  status: BidStatus;
+  createdAt: number;
+}
+
+/**
+ * The view of an order for anyone but its owner. Bids are sealed: it never holds
+ * another bidder's data, nor how many bids there are.
+ */
+export interface WorkOrderForBidder extends WorkOrderBase {
+  viewer: 'bidder';
+  myBid: MyBidSummary | null;
+}
+
+/** The owner's view of an order. */
+export interface WorkOrderForOwner extends WorkOrderBase {
+  viewer: 'owner';
+  bidCount: number;
+  /** Set once a bid has been accepted. */
+  contractId: string | null;
+}
+
+export type WorkOrderDetail = WorkOrderForBidder | WorkOrderForOwner;
+
+export type ProducerOrderTab = 'open' | 'archived';
+
+export interface MyOrdersResponse {
+  orders: WorkOrderForOwner[];
+  counts: { open: number; activeContracts: number; archived: number };
+}
+
+/** A contractor's track record, from verified contracts only. */
+export interface ReputationSummary {
+  done: number;
+  halfDone: number;
+  notDone: number;
+  /** Average star rating (1–5), or null with no reviews yet. */
+  avgRating: number | null;
+  reviewCount: number;
+}
+
+/** A bid as the owner of the order sees it. */
+export interface BidForOwner {
+  id: string;
+  amountInr: number;
+  note: string | null;
+  status: BidStatus;
+  createdAt: number;
+  bidder: { id: string; displayName: string; orgName: string | null };
+  reputation: ReputationSummary;
+}
+
+export interface PlaceBidRequest {
+  amountInr: number;
+  note?: string;
+  /** Version of the Bidder Terms the user was shown and accepted. */
+  termsVersion: string;
+}
+
+export type MyBidsTab = 'submitted' | 'approved' | 'archived';
+
+/** A bidder's own bid, with the order it was placed on and (if it won) the contract. */
+export interface MyBid extends MyBidSummary {
+  order: WorkOrderBase;
+  contract: {
+    id: string;
+    status: ContractStatus;
+    agreedAmountInr: number;
+    verificationOutcome: VerificationOutcome | null;
+    rating: number | null;
+  } | null;
+}
+
+export interface MyBidsResponse {
+  bids: MyBid[];
+  counts: Record<MyBidsTab, number>;
+}
