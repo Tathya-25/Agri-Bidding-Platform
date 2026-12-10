@@ -66,11 +66,14 @@ export function acceptBid(db: Db, input: AcceptBidInput, producer: UserRow, clie
       .run(now, order.id);
     if (Number(assigned.changes) !== 1) throw orderNotOpen();
 
-    // ai_recommendation_id stays NULL until Slice 4 links the ranking.
+    // The latest ranking the Producer had asked for, if any.
+    const recommendation = db
+      .prepare('SELECT id FROM ai_recommendations WHERE work_order_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+      .get(order.id) as { id: string } | undefined;
     db.prepare(
-      `INSERT INTO contracts (id, work_order_id, bid_id, producer_id, contractor_id, agreed_amount_inr, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
-    ).run(contractId, order.id, bid.id, producer.id, bid.bidder_id, bid.amount_inr, now);
+      `INSERT INTO contracts (id, work_order_id, bid_id, producer_id, contractor_id, agreed_amount_inr, status, ai_recommendation_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+    ).run(contractId, order.id, bid.id, producer.id, bid.bidder_id, bid.amount_inr, recommendation?.id ?? null, now);
 
     recordAcceptance(db, {
       userId: producer.id,

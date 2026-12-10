@@ -114,6 +114,8 @@ test('sealed bids: bidder B never sees bidder A\'s bid through any endpoint', as
       const text = await (await bidderB.request('GET', url)).text();
       for (const secret of secrets) assert.ok(!text.includes(secret), `${when}: ${url} leaks "${secret}"`);
     }
+    const ranking = await (await bidderB.request('POST', `/api/work-orders/${order.id}/ai-ranking`)).text();
+    for (const secret of secrets) assert.ok(!ranking.includes(secret), `${when}: ai-ranking leaks "${secret}"`);
   };
 
   await probe('before B bids');
@@ -121,6 +123,10 @@ test('sealed bids: bidder B never sees bidder A\'s bid through any endpoint', as
 
   await postBid(bidderB, order.id, 60000);
   await probe('after B bids');
+
+  // The Producer's ranking names every bidder and price; none of it may reach B.
+  assert.equal((await producer.request('POST', `/api/work-orders/${order.id}/ai-ranking`)).status, 200);
+  await probe('after the Producer ranks the bids');
 
   const contractId = await acceptBid(producer, order.id, bidId);
   await probe('after A wins');

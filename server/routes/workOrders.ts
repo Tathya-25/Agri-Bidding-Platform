@@ -6,6 +6,8 @@ import { asyncHandler } from '../middleware/errors.ts';
 import { imageUpload } from '../middleware/upload.ts';
 import { listBidsForOrder, placeBid } from '../services/bids.ts';
 import { acceptBid } from '../services/contracts.ts';
+import type { GeminiBackend } from '../services/ranking/gemini.ts';
+import { rankBidsForOrder } from '../services/ranking/index.ts';
 import { cancelWorkOrder, createWorkOrder, getOrderDetail, listMyOrders, listOpenOrders } from '../services/workOrders.ts';
 import { clientInfo } from '../utils/http.ts';
 import { MAX_AREA_ACRES, MAX_BID_INR, MAX_BIDDING_DAYS } from '../../shared/constants.ts';
@@ -81,7 +83,12 @@ const AcceptBidSchema = z.object({ bidId: requiredText('Bid', 64), termsVersion 
 const MarketplaceQuery = z.object({ tab: z.literal('open').default('open') });
 const MineQuery = z.object({ tab: z.enum(['open', 'archived']).default('open') });
 
-export function createWorkOrdersRouter({ uploadsDir }: { uploadsDir: string }) {
+export interface WorkOrdersRouterOptions {
+  uploadsDir: string;
+  gemini: GeminiBackend | null;
+}
+
+export function createWorkOrdersRouter({ uploadsDir, gemini }: WorkOrdersRouterOptions) {
   const router = Router();
 
   router.get('/', requireAuth, (req, res) => {
@@ -130,6 +137,11 @@ export function createWorkOrdersRouter({ uploadsDir }: { uploadsDir: string }) {
   router.get('/:id/bids', requireRole('producer'), (req, res) => {
     res.json({ bids: listBidsForOrder(getDb(), req.params.id, req.user!) });
   });
+
+  // Advice only: nothing is accepted here.
+  router.post('/:id/ai-ranking', requireRole('producer'), asyncHandler(async (req, res) => {
+    res.json({ ranking: await rankBidsForOrder(getDb(), req.params.id, req.user!, gemini) });
+  }));
 
   router.post('/:id/accept', requireRole('producer'), (req, res) => {
     const body = AcceptBidSchema.parse(req.body ?? {});

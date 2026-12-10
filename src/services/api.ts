@@ -4,6 +4,7 @@
 
 import type {
   AcceptBidRequest,
+  AiRanking,
   ApiErrorBody,
   BidForOwner,
   ContractsResponse,
@@ -121,6 +122,8 @@ export const workOrdersApi = {
   bids: (id: string) => request<{ bids: BidForOwner[] }>('GET', `/work-orders/${encodeURIComponent(id)}/bids`),
   placeBid: (id: string, body: PlaceBidRequest) =>
     request<{ bid: MyBidSummary }>('POST', `/work-orders/${encodeURIComponent(id)}/bids`, body),
+  /** Its owner only. Advice on which bid to accept; can take several seconds. */
+  aiRanking: (id: string) => request<{ ranking: AiRanking }>('POST', `/work-orders/${encodeURIComponent(id)}/ai-ranking`),
   /** Its owner only. Creates the contract. */
   accept: (id: string, body: AcceptBidRequest) =>
     request<{ contract: ContractSummary }>('POST', `/work-orders/${encodeURIComponent(id)}/accept`, body),

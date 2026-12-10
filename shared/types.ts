@@ -219,6 +219,50 @@ export interface ContractsResponse {
   counts: Record<ContractTab, number>;
 }
 
+// ---- AI-assisted bid ranking (Slice 4) ----
+
+/** Points earned per part, out of RANKING_WEIGHTS. They add up to the score. */
+export interface ScoreBreakdown {
+  price: number;
+  completion: number;
+  rating: number;
+  experience: number;
+}
+
+export interface RankingReason {
+  tone: 'good' | 'neutral' | 'bad';
+  text: string;
+}
+
+export interface RankedBid {
+  /** 1 is the highest score. */
+  rank: number;
+  bidId: string;
+  amountInr: number;
+  bidder: { displayName: string; orgName: string | null };
+  /** 0–100. */
+  score: number;
+  breakdown: ScoreBreakdown;
+  reasons: RankingReason[];
+  /** Gemini's comment on this bid; null with offline scoring. */
+  rationale: string | null;
+}
+
+export type RankingSource = 'gemini' | 'deterministic';
+
+/** Advice for the Producer, as of `createdAt`. Nothing is accepted by it. */
+export interface AiRanking {
+  recommendationId: string;
+  source: RankingSource;
+  model: string | null;
+  createdAt: number;
+  /** Usually the top score, but Gemini may pick another bid. */
+  recommendedBidId: string;
+  summary: string;
+  /** Highest score first. */
+  rankedBids: RankedBid[];
+}
+
 // ---- Notifications (Slice 3) ----
 
 export type NotificationType =

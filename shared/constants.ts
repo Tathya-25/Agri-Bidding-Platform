@@ -21,3 +21,6 @@ export const MAX_BID_INR = 100_000_000;
 export const MAX_AREA_ACRES = 10_000;
 /** Bidding may stay open for at most this long. */
 export const MAX_BIDDING_DAYS = 90;
+
+/** Points each part of a bid's AI Assist score can earn, 100 in all. */
+export const RANKING_WEIGHTS = { price: 45, completion: 25, rating: 20, experience: 10 } as const;

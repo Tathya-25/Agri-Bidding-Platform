@@ -15,6 +15,7 @@ import { createMediaRouter } from './routes/media.ts';
 import { notificationsRouter } from './routes/notifications.ts';
 import { createWorkOrdersRouter } from './routes/workOrders.ts';
 import { createExpirySweep } from './services/expiry.ts';
+import { createGeminiBackend, type GeminiBackend } from './services/ranking/gemini.ts';
 
 export interface AppOptions {
   /** Built Vite frontend to serve; skipped if the folder has no index.html. */
@@ -23,11 +24,16 @@ export interface AppOptions {
   demoMode?: boolean;
   /** Where uploaded files live. Defaults to DATA_DIR/uploads; tests use a temp folder. */
   uploadsDir?: string;
+  /** Gemini for AI Assist, or null for offline scoring only. Defaults to GEMINI_API_KEY; tests pass a fake. */
+  gemini?: GeminiBackend | null;
 }
+
+const geminiFromConfig = () => (config.geminiApiKey ? createGeminiBackend(config.geminiApiKey, config.geminiModel) : null);
 
 /** Builds the Express app without listening, so tests can drive it directly. */
 export function createApp(options: AppOptions = {}) {
   const uploadsDir = options.uploadsDir ?? config.uploadsDir;
+  const gemini = options.gemini === undefined ? geminiFromConfig() : options.gemini;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -43,7 +49,7 @@ export function createApp(options: AppOptions = {}) {
   api.use('/health', healthRouter);
   api.use('/auth', createAuthRouter({ demoMode: options.demoMode ?? config.demoMode }));
   api.use('/legal', legalRouter);
-  api.use('/work-orders', createWorkOrdersRouter({ uploadsDir }));
+  api.use('/work-orders', createWorkOrdersRouter({ uploadsDir, gemini }));
   api.use('/bids', bidsRouter);
   api.use('/contracts', contractsRouter);
   api.use('/notifications', notificationsRouter);

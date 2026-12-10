@@ -30,6 +30,7 @@ const server = app.listen(config.port, config.host, () => {
   if (config.host === '0.0.0.0') {
     for (const ip of lanAddresses()) console.log(`[api] LAN: http://${ip}:${config.port}`);
   }
+  console.log(`[ai] bid ranking: ${config.geminiApiKey ? `Gemini (${config.geminiModel})` : 'offline scoring (no GEMINI_API_KEY)'}`);
   if (!hasFrontend) {
     console.log('[web] no dist/ build found: API only. Run `npm run build` (prod) or `npm run dev` (Vite on :3000).');
   }

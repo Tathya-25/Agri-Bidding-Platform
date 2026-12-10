@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `docs/ARCHITECTURE_AND_PLAN.md` is the approved source of truth (approved 2026-12-09). It holds the audit, architecture, data model and state machines, API contract, and the 6-slice build plan. Work slice by slice. Each slice ends with `npm run lint`, `npm run build`, `npm test` and manual checks, then stops for user verification and commit.
 
-**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ✅ Slice 2 (orders, images, sealed bids, expiry) · ✅ Slice 3 (accept, contracts, notifications) · ⏳ Slice 4 (AI ranking) · Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
+**Slice status:** ✅ Slice 0 (server skeleton + DB + health + Vite proxy) · ✅ Slice 1 (auth, sessions, T&C, seed, remove Firebase) · ✅ Slice 2 (orders, images, sealed bids, expiry) · ✅ Slice 3 (accept, contracts, notifications) · ✅ Slice 4 (AI ranking) · ⏳ Slice 5 (contract workspace) · Slice 6 (legal polish, hardening, deploy).
 
 ## Commands
 
@@ -32,7 +32,7 @@ npm run seed         # Wipe + load demo data (server/scripts/seed.ts → server/
 npm run reset-password -- <email> [newPassword]   # No email on a LAN; random password printed if omitted; revokes the user's sessions
 ```
 
-The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/helpers.ts`: `startTestApp()` (in-memory DB + temp uploads folder), the cookie-jar `Client`, `registerUser`, `postOrder`, `postBid`, `acceptBid`, `makeOverdue`, and `verifyDirectly` (a stand-in until Slice 5's verify exists).
+The demo accounts are `rajesh` and `sunita` (producers) and `karan`, `harpreet` and `vikram` (bidders), each `@agribids.demo` with password `demo1234`. Tests are one file per area: use `initDb(':memory:')` + `createApp()` with `listen(0)`, and look at `server/tests/helpers.ts`: `startTestApp()` (in-memory DB + temp uploads folder; offline scoring unless passed a fake `gemini`, so tests never use a real key), the cookie-jar `Client`, `registerUser`, `postOrder`, `postBid`, `acceptBid`, `makeOverdue`, and `verifyDirectly` (a stand-in until Slice 5's verify exists).
 
 The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`, `DATA_DIR` (default `./data`, gitignored, holds `agribids.db`, `uploads/`, `backups/`), `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DEMO_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`. It is validated with zod in `server/config.ts`.
 
@@ -56,7 +56,13 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - **Bids are sealed.** Owner and bidder get different DTOs (`WorkOrderForOwner` / `WorkOrderForBidder`), built field by field with no row spreading. A bidder never sees another bidder's data, nor how many bids there are. `bids.test.ts` probes every endpoint for leaks: add new bidder-visible endpoints to it.
   - **Lazy expiry:** `expireOverdueOrders(db, now)` opens its own transaction, so call it *before* `runInImmediateTransaction`, never inside. Otherwise a 409 thrown later would roll the expiry back. Every order/bid read and write calls it; a 30 s throttled middleware covers the rest.
   - Conflicts are 409 `DUPLICATE_BID`, `BIDDING_CLOSED` (deadline passed), `ORDER_NOT_OPEN` (assigned, closed, cancelled) or `BID_NOT_ACCEPTABLE`.
-- **Accept & contracts (Slice 3):** `POST /api/work-orders/:id/accept` `{ bidId, termsVersion }` runs `acceptBid` in `server/services/contracts.ts`. One transaction decides every bid, assigns the order, creates the contract (`ai_recommendation_id` NULL until Slice 4), records the Terms and notifies the bidders. `GET /api/contracts?tab=active|archived` and `GET /api/contracts/:id` are for the two parties only and have no role gate.
+- **Accept & contracts (Slice 3):** `POST /api/work-orders/:id/accept` `{ bidId, termsVersion }` runs `acceptBid` in `server/services/contracts.ts`. One transaction decides every bid, assigns the order, creates the contract (linking the order's latest `ai_recommendation_id`, or NULL), records the Terms and notifies the bidders. `GET /api/contracts?tab=active|archived` and `GET /api/contracts/:id` are for the two parties only and have no role gate.
+- **AI ranking (Slice 4):** `POST /api/work-orders/:id/ai-ranking` (order owner, order open, ≥ 1 pending bid) runs `rankBidsForOrder` in `server/services/ranking/`. Advice only: it never accepts a bid.
+  - `score.ts` is pure and always runs; it alone decides scores and order. Weights are `RANKING_WEIGHTS` in `shared/constants.ts`. Not Done jobs earn no experience points.
+  - `gemini.ts` runs only if `GEMINI_API_KEY` is set (8 s limit). It may recommend a different bid and explain, but not change scores. Any failure returns `null` and the result is `source: 'deterministic'`. The fallback must never fail the request.
+  - **Only numbers go to Gemini**, under labels (`Bidder A`). Never add names, contact details, or free text such as bid notes (private, and a prompt-injection route). `ranking.test.ts` checks this.
+  - The Gemini call is made outside any transaction; the order is re-checked as open when the result is saved to `ai_recommendations`.
+  - `@google/genai` is imported dynamically, on the server only. Don't send `temperature` or a thinking budget: newer Gemini models deprecate them. Model names get retired, so check Google's deprecations page if Gemini stops answering.
 - **Notifications (Slice 3):** `server/services/notifications.ts`, routes `/api/notifications` (`/unread-count`, `/:id/read`, `/read-all`), always scoped to `req.user.id`.
   - Call `notify(db, ...)` inside the event's own transaction. Link targets come from `links`; contract notifications point to tabs until Slice 5 adds `/contracts/:id`.
   - Bids are sealed here too: a losing bidder's text must never name the winner or an amount.
@@ -68,9 +74,9 @@ The config comes from `.env.local` / `.env` (see `.env.example`): `HOST`, `PORT`
   - `src/context/AuthContext.tsx` bootstraps from `GET /api/auth/me`. Its `homePathFor(user)` returns `/producer` or `/marketplace`.
   - `src/context/NotificationsContext.tsx` polls every 15 s: the unread count, plus `AuthContext.refresh()`, which is how a winner's Contractor badge appears. Call `refreshUnread()` after marking anything read. `AuthContext` ignores a refresh that started before a login or logout.
   - `usePolling(load)` (`src/hooks/usePolling.ts`) loads now, every 20 s and on focus. `load` must be wrapped in `useCallback`.
-  - Pages: `ProducerDashboard`, `CreateWorkOrder`, `ProducerOrderDetail`, `Marketplace`, `MyBids`, `Notifications`. Tabs live in the URL (`useTab`). Order pieces are in `src/components/orders/`. `TermsConsent` yields the accepted `termsVersion`; remount it (change its `key`) after `TERMS_VERSION_MISMATCH`.
+  - Pages: `ProducerDashboard`, `CreateWorkOrder`, `ProducerOrderDetail`, `Marketplace`, `MyBids`, `Notifications`. Tabs live in the URL (`useTab`). Order pieces are in `src/components/orders/`, including `AiAssistPanel` (its ranking is component state, so a reload clears it). `TermsConsent` yields the accepted `termsVersion`; remount it (change its `key`) after `TERMS_VERSION_MISMATCH`.
   - Placeholders to replace in Slice 5: the read-only contract line in `MyBids`, and `ContractCard`'s link (it opens the order page).
-- **Still to come (see plan):** server-side Gemini with a deterministic fallback (Slice 4), proof photo uploads (Slice 5), and a login rate limit + sliding sessions (Slice 6).
+- **Still to come (see plan):** proof photo uploads (Slice 5), and a login rate limit + sliding sessions (Slice 6).
 
 ## Notes
 

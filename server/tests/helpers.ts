@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { createApp } from '../app.ts';
+import { createApp, type AppOptions } from '../app.ts';
 import { closeDb, getDb, initDb } from '../db/connection.ts';
 import { migrate } from '../db/migrate.ts';
 import { SESSION_COOKIE } from '../middleware/auth.ts';
@@ -22,11 +22,14 @@ export interface TestApp {
   close: () => void;
 }
 
-/** In-memory database, temp uploads folder and a server on a free port. One per test file. */
-export function startTestApp(): TestApp {
+/**
+ * In-memory database, temp uploads folder and a server on a free port. One per test file.
+ * Offline scoring unless given a fake `gemini`: tests never use a real key from `.env.local`.
+ */
+export function startTestApp({ gemini = null }: Pick<AppOptions, 'gemini'> = {}): TestApp {
   migrate(initDb(':memory:'));
   const uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agribids-test-'));
-  const server = createApp({ demoMode: false, uploadsDir }).listen(0);
+  const server = createApp({ demoMode: false, uploadsDir, gemini }).listen(0);
   return {
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     uploadsDir,

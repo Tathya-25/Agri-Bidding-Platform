@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { usePolling } from '../hooks/usePolling';
 import { errorMessage, workOrdersApi } from '../services/api';
 import { AcceptBidModal } from '../components/orders/AcceptBidModal';
+import { AiAssistPanel } from '../components/orders/AiAssistPanel';
 import { Deadline, useNow } from '../components/orders/Deadline';
 import { OrderFacts } from '../components/orders/OrderFacts';
 import { OrderImage } from '../components/orders/OrderImage';
@@ -31,6 +32,7 @@ export const ProducerOrderDetail = () => {
 
   const order = data?.order.viewer === 'owner' ? data.order : null;
   const canAccept = order?.status === 'open' && now < order.biddingClosesAt;
+  const startAccepting = (bid: BidForOwner) => order && setAccepting({ order, bid, otherBids: pendingBids - 1 });
   const pendingBids = data?.bids.filter((b) => b.status === 'pending').length ?? 0;
   const acceptedBid = data?.bids.find((b) => b.status === 'accepted');
 
@@ -63,6 +65,16 @@ export const ProducerOrderDetail = () => {
           </section>
 
           <section className="lg:col-span-3">
+            {order?.status === 'open' && (
+              <AiAssistPanel
+                key={order.id}
+                orderId={order.id}
+                bids={data.bids}
+                canAccept={canAccept}
+                onAccept={startAccepting}
+                onChanged={refresh}
+              />
+            )}
             <h2 className="mb-1 text-lg font-bold text-neutral-900">
               Sealed bids{data.bids.length > 0 && ` (${data.bids.length})`}
             </h2>
@@ -81,11 +93,7 @@ export const ProducerOrderDetail = () => {
                     key={bid.id}
                     bid={bid}
                     isLowest={i === 0 && data.bids.length > 1}
-                    onAccept={
-                      order && canAccept && bid.status === 'pending'
-                        ? () => setAccepting({ order, bid, otherBids: pendingBids - 1 })
-                        : undefined
-                    }
+                    onAccept={canAccept && bid.status === 'pending' ? () => startAccepting(bid) : undefined}
                   />
                 ))}
               </div>

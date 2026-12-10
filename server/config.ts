@@ -19,7 +19,7 @@ const EnvSchema = z.object({
   COOKIE_SECURE: boolFromEnv,
   DEMO_MODE: boolFromEnv,
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

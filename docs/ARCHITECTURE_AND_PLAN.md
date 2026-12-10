@@ -211,7 +211,7 @@ Contract:   (created on accept) active ──contractor submit (note + 1–5 pho
   - 0.45 × price (`minBid / bid`)
   - 0.25 × completion (done=1, half=0.5, not=0, Bayesian prior 0.6 at weight 2)
   - 0.20 × rating (avg/5, Bayesian prior 3.5 at weight 2)
-  - 0.10 × experience (`min(verifiedCount, 10) / 10`)
+  - 0.10 × experience (`min(done + halfDone, 10) / 10`; Not Done jobs earn nothing)
   - Each bid also gets plain-English reason strings ("Lowest price", "3/3 jobs Done").
 - **Gemini:** only if `GEMINI_API_KEY` is set. It receives *anonymised* bid features (labels A/B/C, no names or emails) plus the deterministic scores, and returns a structured-JSON recommendation and rationale. On timeout or error the result falls back to `source:'deterministic'`.
 - The result is stored in `ai_recommendations`. The AI never auto-accepts; the Producer clicks Accept.
@@ -331,6 +331,13 @@ Every slice ends with: `npm run lint`, `npm run build`, `npm test` (from Slice 1
 - `score.ts` (pure, unit-tested), `gemini.ts` (timeout + JSON schema), the endpoint, and a producer "AI Assist" panel: ranked list, score breakdown, rationale, source badge ("Gemini" / "Offline scoring").
 - ~~Delete `src/services/ai.ts` and `VITE_GEMINI_API_KEY`.~~ Done early in Slice 1.
 - Verify: with no key the ranking still renders (deterministic); with a key the Gemini rationale shows; a bidder with "Not Done" history ranks below a cheaper-but-unproven one only when the weights say so (checked by unit test).
+- **Done (2026-12-10).** Deviations from this plan:
+  - Experience counts Done and Half Done jobs, not every verified job. Otherwise ten no-shows would earn full experience points.
+  - The default model is `gemini-3.5-flash-lite`, because Google listed `gemini-2.5-flash` for shutdown on 2026-12-01.
+  - The score alone decides the order. Gemini can recommend a different bid, and the panel then says so.
+  - Bid notes and order text are never sent to Gemini (privacy and prompt injection).
+  - The ranking is not reloaded with the page: the Producer runs it again.
+  - Live Gemini was not tested, as no API key was available. The fallback was tested against the real SDK with an invalid key.
 
 **Day 4, Slice 5: Contract workspace (Option A)**
 - Contractor proof submission (photos + note), guarded photo streaming, comments, and Producer 3-button verify with a required rating/review in one modal.
